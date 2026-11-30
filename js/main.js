@@ -667,6 +667,7 @@ function normalizeTargetVotes() {
 function applyPreset(presetName) {
   if (presetName === 'reset') {
     state.targetVotes = { ...PRESETS.base2023 };
+    state.swingSharpRatio = 50;
     state.uncertaintyNational = 0;
     state.uncertaintyProvince = 0;
     state.uncertaintyDistrict = 0;
@@ -944,6 +945,21 @@ function bindAllEvents() {
   document.querySelectorAll('.preset-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       applyPreset(btn.getAttribute('data-preset'));
+    });
+  });
+
+  // Yumuşak <-> Keskin Geçiş slider & hızlı oran düğmeleri
+  const swingSlider = document.getElementById('swingSharpRatioSlider');
+  if (swingSlider) {
+    swingSlider.addEventListener('input', (e) => {
+      state.swingSharpRatio = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+      recomputeAndRender();
+    });
+  }
+  document.querySelectorAll('.swing-preset-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.swingSharpRatio = Math.max(0, Math.min(100, Number(btn.getAttribute('data-swing-preset')) || 0));
+      recomputeAndRender();
     });
   });
 

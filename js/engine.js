@@ -1415,6 +1415,283 @@ function applyLossRedistributionSwing(keys, nationalBase, nationalTarget, provBa
   return { proj, provDropPool, totalDropNat, totalGainNat };
 }
 
+/**
+ * Keskin Geçiş Prosedürü (Katsayılı / Orantılı Swing):
+ * - Her parti veya grup için ülke/üst-birim katsayısı r_k = target_k / base_k hesaplanır.
+ *   (Örn. 25 -> 50 için r = 2,00; 20 -> 15 için r = 0,75 -> %25 azalış)
+ * - Her il ve ilçede baz oy bu katsayıyla çarpılır: ham_k = regionBase_k * r_k
+ * - Ardından bölgedeki tüm katsayılı oylar toplamı baseSum (100) olacak şekilde dengelenir.
+ *   (Bölgelerin toplamının üst birim hedefine dengelenmesi ise hemen ardından IPF ile yapılır.)
+ */
+function applyProportionalSharpSwing(keys, upperBase, upperTarget, regionBase) {
+  const baseSum = keys.reduce((acc, k) => acc + Math.max(0, Number(regionBase[k]) || 0), 0);
+  const targetScale = baseSum > 1e-9 ? baseSum : 100;
+  const raw = {};
+  let rawSum = 0;
+
+  for (const k of keys) {
+    const b = Math.max(0, Number(upperBase[k]) || 0);
+    const t = Math.max(0, Number(upperTarget[k]) || 0);
+    const rb = Math.max(0, Number(regionBase[k]) || 0);
+    let val = 0;
+    if (t <= 1e-9) {
+      val = 0;
+    } else if (b > 1e-9) {
+      val = rb * (t / b);
+    } else {
+      // Baz oy sıfır iken hedef > 0 ise orantılı giriş ağırlığı olarak hedefi kullan
+      val = t;
+    }
+    raw[k] = val;
+    rawSum += val;
+  }
+
+  const proj = {};
+  if (rawSum > 1e-9) {
+    const sc = targetScale / rawSum;
+    for (const k of keys) {
+      proj[k] = raw[k] * sc;
+    }
+  } else {
+    const tSum = keys.reduce((acc, k) => acc + Math.max(0, Number(upperTarget[k]) || 0), 0);
+    for (const k of keys) {
+      const t = Math.max(0, Number(upperTarget[k]) || 0);
+      proj[k] = tSum > 1e-9 ? (t / tSum) * targetScale : targetScale / keys.length;
+    }
+  }
+
+  return { proj };
+}
+
+/**
+ * Yumuşak Geçiş + Keskin Geçiş Karışımı (Mashup) Üreticisi:
+ * - Yumuşak Geçiş (Kayıp-Paylaşım) ve Keskin Geçiş (Katsayılı hedef/baz + satır 100 + üst birime IPF)
+ *   sonuçlarını ayrı ayrı hesaplar ve slider oranına göre doğrusal olarak birleştirir:
+ *     mashup = (1 - alpha) * softBalanced + alpha * sharpBalanced
+ * - Her iki bileşen de satır toplamı 100 ve sütun ağırlıklı toplamı upperTarget olduğu için
+ *   mashup sonucu da doğrudan üst birime dengeli çıkar; belirsizlik bu mashup üzerinden uygulanır.
+ */
+function computeBlendedRegionalSwing(
+  regionsList,
+  keys,
+  upperBase,
+  upperTarget,
+  getRegionBase,
+  sharpRatioPct,
+  ipfMaxIter = 45,
+  ipfTol = 0.002
+) {
+  const sharpPct = Math.max(0, Math.min(100, Number(sharpRatioPct) || 0));
+  const alpha = sharpPct / 100;
+  const softWeight = 1 - alpha;
+  const sharpWeight = alpha;
+
+  const dropPoolByRegion = {};
+  let softMatrix = null;
+  let sharpMatrix = null;
+  let swingIpfIterations = 0;
+  let swingIpfMaxErrPct = 0;
+
+  if (softWeight > 1e-9) {
+    const softRaw = {};
+    for (const rg of regionsList) {
+      const rb = getRegionBase(rg);
+      const { proj, provDropPool } = applyLossRedistributionSwing(keys, upperBase, upperTarget, rb);
+      softRaw[rg.id] = proj;
+      dropPoolByRegion[rg.id] = provDropPool;
+    }
+    const softIpf = applyIPFMatrixForRegions(softRaw, regionsList, keys, upperTarget, null, ipfMaxIter, ipfTol);
+    softMatrix = softIpf.result;
+    swingIpfIterations = Math.max(swingIpfIterations, softIpf.iterations);
+    swingIpfMaxErrPct = Math.max(swingIpfMaxErrPct, softIpf.maxErrPct);
+  } else {
+    for (const rg of regionsList) dropPoolByRegion[rg.id] = 0;
+  }
+
+  if (sharpWeight > 1e-9) {
+    const sharpRaw = {};
+    for (const rg of regionsList) {
+      const rb = getRegionBase(rg);
+      const { proj } = applyProportionalSharpSwing(keys, upperBase, upperTarget, rb);
+      sharpRaw[rg.id] = proj;
+    }
+    const sharpIpf = applyIPFMatrixForRegions(sharpRaw, regionsList, keys, upperTarget, null, ipfMaxIter, ipfTol);
+    sharpMatrix = sharpIpf.result;
+    swingIpfIterations = Math.max(swingIpfIterations, sharpIpf.iterations);
+    swingIpfMaxErrPct = Math.max(swingIpfMaxErrPct, sharpIpf.maxErrPct);
+  }
+
+  const mashupMatrix = {};
+  for (const rg of regionsList) {
+    const row = {};
+    for (const k of keys) {
+      const sVal = softMatrix ? (softMatrix[rg.id][k] || 0) : 0;
+      const hVal = sharpMatrix ? (sharpMatrix[rg.id][k] || 0) : 0;
+      row[k] = softWeight * sVal + sharpWeight * hVal;
+    }
+    mashupMatrix[rg.id] = row;
+  }
+
+  return {
+    mashupMatrix,
+    softMatrix,
+    sharpMatrix,
+    dropPoolByRegion,
+    swingIpfIterations,
+    swingIpfMaxErrPct,
+  };
+}
+
+/**
+ * 2. Aşama (Grup İçi) Yumuşak + Keskin Geçiş Karışımı Üreticisi:
+ * - Her bölgede grup toplamı G_ig sabit kalacak şekilde (rowTotalsByRegion) hem Yumuşak hem Keskin
+ *   grup içi dağıtımı hesaplanır, her biri üst birim parti hedefine (upperPartyTarget) IPF ile dengelenir
+ *   ve slider oranına göre birleştirilir.
+ */
+function computeBlendedGroupSubMatrix(
+  regionsList,
+  members,
+  inBaseUpper,
+  inTargetUpper,
+  upperPartyTarget,
+  gBaseVal,
+  gTargetVal,
+  rowTotalsByRegion,
+  getRegionMemberBase,
+  getRegionGroupBase,
+  sharpRatioPct,
+  ipfMaxIter = 45,
+  ipfTol = 0.002
+) {
+  const sharpPct = Math.max(0, Math.min(100, Number(sharpRatioPct) || 0));
+  const alpha = sharpPct / 100;
+  const softWeight = 1 - alpha;
+  const sharpWeight = alpha;
+
+  const internalDropByRegion = {};
+  let softSub = null;
+  let sharpSub = null;
+  let subIpfIterations = 0;
+  let subIpfMaxErrPct = 0;
+
+  if (gTargetVal <= 1e-9) {
+    const zeroMat = {};
+    for (const rg of regionsList) {
+      zeroMat[rg.id] = Object.fromEntries(members.map((pid) => [pid, 0]));
+      internalDropByRegion[rg.id] = 0;
+    }
+    return {
+      mashupSub: zeroMat,
+      softSub: softWeight > 1e-9 ? zeroMat : null,
+      sharpSub: sharpWeight > 1e-9 ? zeroMat : null,
+      internalDropByRegion,
+      subIpfIterations: 0,
+      subIpfMaxErrPct: 0,
+    };
+  }
+
+  if (softWeight > 1e-9) {
+    softSub = {};
+    for (const rg of regionsList) {
+      const G_rg = rowTotalsByRegion[rg.id] || 0;
+      const b_rg = getRegionGroupBase(rg) || 0;
+      if (G_rg <= 1e-9) {
+        softSub[rg.id] = Object.fromEntries(members.map((pid) => [pid, 0]));
+        internalDropByRegion[rg.id] = 0;
+        continue;
+      }
+      const inRegionBase = {};
+      for (const pid of members) {
+        inRegionBase[pid] = b_rg > 1e-9 ? ((getRegionMemberBase(rg, pid) || 0) / b_rg) * 100 : inBaseUpper[pid];
+      }
+      let inSoftPct;
+      let internalDropPct = 0;
+      if (gBaseVal <= 1e-9) {
+        inSoftPct = { ...inTargetUpper };
+      } else {
+        const sw = applyLossRedistributionSwing(members, inBaseUpper, inTargetUpper, inRegionBase);
+        inSoftPct = sw.proj;
+        internalDropPct = sw.provDropPool;
+      }
+      internalDropByRegion[rg.id] = G_rg * (internalDropPct / 100);
+      softSub[rg.id] = {};
+      for (const pid of members) {
+        softSub[rg.id][pid] = G_rg * ((inSoftPct[pid] || 0) / 100);
+      }
+    }
+    const softIpf = applyIPFMatrixForRegions(
+      softSub,
+      regionsList,
+      members,
+      upperPartyTarget,
+      rowTotalsByRegion,
+      ipfMaxIter,
+      ipfTol
+    );
+    softSub = softIpf.result;
+    subIpfIterations = Math.max(subIpfIterations, softIpf.iterations);
+    subIpfMaxErrPct = Math.max(subIpfMaxErrPct, softIpf.maxErrPct);
+  } else {
+    for (const rg of regionsList) internalDropByRegion[rg.id] = 0;
+  }
+
+  if (sharpWeight > 1e-9) {
+    sharpSub = {};
+    for (const rg of regionsList) {
+      const G_rg = rowTotalsByRegion[rg.id] || 0;
+      const b_rg = getRegionGroupBase(rg) || 0;
+      if (G_rg <= 1e-9) {
+        sharpSub[rg.id] = Object.fromEntries(members.map((pid) => [pid, 0]));
+        continue;
+      }
+      const inRegionBase = {};
+      for (const pid of members) {
+        inRegionBase[pid] = b_rg > 1e-9 ? ((getRegionMemberBase(rg, pid) || 0) / b_rg) * 100 : inBaseUpper[pid];
+      }
+      const inSharpPct =
+        gBaseVal <= 1e-9
+          ? { ...inTargetUpper }
+          : applyProportionalSharpSwing(members, inBaseUpper, inTargetUpper, inRegionBase).proj;
+      sharpSub[rg.id] = {};
+      for (const pid of members) {
+        sharpSub[rg.id][pid] = G_rg * ((inSharpPct[pid] || 0) / 100);
+      }
+    }
+    const sharpIpf = applyIPFMatrixForRegions(
+      sharpSub,
+      regionsList,
+      members,
+      upperPartyTarget,
+      rowTotalsByRegion,
+      ipfMaxIter,
+      ipfTol
+    );
+    sharpSub = sharpIpf.result;
+    subIpfIterations = Math.max(subIpfIterations, sharpIpf.iterations);
+    subIpfMaxErrPct = Math.max(subIpfMaxErrPct, sharpIpf.maxErrPct);
+  }
+
+  const mashupSub = {};
+  for (const rg of regionsList) {
+    const row = {};
+    for (const pid of members) {
+      const sVal = softSub ? (softSub[rg.id][pid] || 0) : 0;
+      const hVal = sharpSub ? (sharpSub[rg.id][pid] || 0) : 0;
+      row[pid] = softWeight * sVal + sharpWeight * hVal;
+    }
+    mashupSub[rg.id] = row;
+  }
+
+  return {
+    mashupSub,
+    softSub,
+    sharpSub,
+    internalDropByRegion,
+    subIpfIterations,
+    subIpfMaxErrPct,
+  };
+}
+
 function buildVoteGroups(voteGroupsInput, sampledNational) {
   const memberToVoteGroup = {};
   const customGroups = [];
@@ -1479,11 +1756,11 @@ function buildVoteGroups(voteGroupsInput, sampledNational) {
 
 
 /*************************************************************************
- * 6B. İLÇE SİMÜLASYON MOTORU (DEMO · TOKAT)
+ * 6B. İLÇE SİMÜLASYON MOTORU (81 İL · 973 İLÇE)
  *     - İllerin tamamı hesaplandıktan sonra çalışır.
  *     - İl bazlı prosedürün birebir aynısını uygular:
- *       (1) Kayıp-Paylaşım Swing (veya 2 aşamalı Oy Dağıtım Grupları)
- *       (2) İlçe Bazlı Dirichlet Belirsizlik (0-100)
+ *       (1) Yumuşak Geçiş + Keskin Geçiş Mashup (gruplar arası ve grup içi dahil)
+ *       (2) Mashup sonucu üzerinden İlçe Bazlı Dirichlet Belirsizlik (0-100)
  *       (3) İlçe sonuçlarını il sonucuna uyumlamak için IPF (RAS) dengeleme
  *************************************************************************/
 function getProvinceDistrictsDataMap() {
@@ -1496,7 +1773,7 @@ function getProvinceDistrictsDataMap() {
   return null;
 }
 
-function computeDistrictSimulation(provId, provSimVotes, voteGroupCtx, districtUncertainty, simSeed) {
+function computeDistrictSimulation(provId, provSimVotes, voteGroupCtx, districtUncertainty, simSeed, swingSharpRatio = 50) {
   const allDistData = getProvinceDistrictsDataMap();
   if (!allDistData || !allDistData[provId]) {
     return null;
@@ -1516,11 +1793,11 @@ function computeDistrictSimulation(provId, provSimVotes, voteGroupCtx, districtU
   let ipfStage2Iterations = 0;
   let ipfMaxErrPct = 0;
   const groupBaseByDist = {};
-  const distDropPoolByDist = {};
+  let distDropPoolByDist = {};
   let groupSimByDist = null;
 
   // Hızlı kısa yol: Yer tutucu (tüm ilçeleri il bazına eşit) illerde ilçe belirsizliği 0 ise
-  // her ilçe tam olarak il simülasyon sonucunu taşır (80 il için <1 ms performans).
+  // hem Yumuşak hem Keskin geçişte her ilçe tam olarak il simülasyon sonucunu taşır.
   const isUniformPlaceholderFastPath = Boolean(demoCfg.isPlaceholder) && districtUncertainty === 0;
 
   if (isUniformPlaceholderFastPath) {
@@ -1534,37 +1811,49 @@ function computeDistrictSimulation(provId, provSimVotes, voteGroupCtx, districtU
     const distRng = createMulberry32(distSeed);
 
     if (!voteGroupCtx || !voteGroupCtx.hasMultiMemberVoteGroup) {
-      // 1) Tek aşamalı Kayıp-Paylaşım Swing (İl Bazı -> İl Simülasyon Hedefi) + İlçe Dirichlet
-      for (const dist of districts) {
-        const { proj, provDropPool } = applyLossRedistributionSwing(
-          allPartyIds,
-          provBase,
-          provSimVotes,
-          dist.base
-        );
-        distDropPoolByDist[dist.id] = provDropPool;
-        rawDistrictMatrix[dist.id] =
-          districtUncertainty > 0
-            ? sampleDirichletFromPct(proj, districtUncertainty, distRng)
-            : proj;
-      }
-
-      // 2) İlçe sonuçlarını il sonucuna tam uyumlamak için IPF (RAS) dengeleme
-      const ipfOut = applyIPFMatrixForRegions(
-        rawDistrictMatrix,
+      // 1) Tek aşamalı Yumuşak + Keskin Geçiş Mashup (her biri il sonucuna IPF ile dengeli)
+      const blended = computeBlendedRegionalSwing(
         districts,
         allPartyIds,
+        provBase,
         provSimVotes,
-        null,
+        (dist) => dist.base,
+        swingSharpRatio,
         35,
         0.002
       );
-      rawDistrictMatrix = ipfOut.result;
-      ipfIterations = ipfOut.iterations;
-      ipfStage1Iterations = ipfOut.iterations;
-      ipfMaxErrPct = ipfOut.maxErrPct;
+      distDropPoolByDist = blended.dropPoolByRegion;
+      ipfStage1Iterations = blended.swingIpfIterations;
+      ipfMaxErrPct = blended.swingIpfMaxErrPct;
+
+      // 2) Belirsizlik hesaplaması mashup sonucunun üzerinden uygulanır
+      if (districtUncertainty > 0) {
+        for (const dist of districts) {
+          rawDistrictMatrix[dist.id] = sampleDirichletFromPct(
+            blended.mashupMatrix[dist.id],
+            districtUncertainty,
+            distRng
+          );
+        }
+        // Belirsizlik sonrası il sonucuna tekrar IPF ile uyumla
+        const ipfOut = applyIPFMatrixForRegions(
+          rawDistrictMatrix,
+          districts,
+          allPartyIds,
+          provSimVotes,
+          null,
+          35,
+          0.002
+        );
+        rawDistrictMatrix = ipfOut.result;
+        ipfStage1Iterations = Math.max(ipfStage1Iterations, ipfOut.iterations);
+        ipfMaxErrPct = Math.max(ipfMaxErrPct, ipfOut.maxErrPct);
+      } else {
+        rawDistrictMatrix = blended.mashupMatrix;
+      }
+      ipfIterations = ipfStage1Iterations;
     } else {
-      // 2 Aşamalı Hiyerarşik Kayıp-Paylaşım Oy Dağıtımı (Gruplar Arası -> Grup İçi) + IPF
+      // 2 Aşamalı Hiyerarşik Yumuşak + Keskin Oy Dağıtımı (Gruplar Arası -> Grup İçi) + Belirsizlik + IPF
       const allGroups = voteGroupCtx.allGroups;
       const allGroupIds = allGroups.map((g) => g.id);
 
@@ -1575,44 +1864,56 @@ function computeDistrictSimulation(provId, provSimVotes, voteGroupCtx, districtU
         groupProvTarget[g.id] = g.members.reduce((acc, pid) => acc + (provSimVotes[pid] || 0), 0);
       }
 
-      // AŞAMA 1: Gruplar arası Kayıp-Paylaşım Swing + İlçe Dirichlet + IPF (il grup sonucuna uyum)
-      let groupMatrix = {};
       for (const dist of districts) {
         const gBase = {};
         for (const g of allGroups) {
           gBase[g.id] = g.members.reduce((acc, pid) => acc + (dist.base[pid] || 0), 0);
         }
-
-        const { proj: gProj, provDropPool } = applyLossRedistributionSwing(
-          allGroupIds,
-          groupProvBase,
-          groupProvTarget,
-          gBase
-        );
-
         groupBaseByDist[dist.id] = gBase;
-        distDropPoolByDist[dist.id] = provDropPool;
-        groupMatrix[dist.id] =
-          districtUncertainty > 0
-            ? sampleDirichletFromKeys(gProj, allGroupIds, districtUncertainty, distRng)
-            : gProj;
       }
 
-      const gIpf = applyIPFMatrixForRegions(
-        groupMatrix,
+      // AŞAMA 1: Gruplar arası Yumuşak + Keskin Mashup -> Belirsizlik -> IPF
+      const gBlended = computeBlendedRegionalSwing(
         districts,
         allGroupIds,
+        groupProvBase,
         groupProvTarget,
-        null,
+        (dist) => groupBaseByDist[dist.id],
+        swingSharpRatio,
         35,
         0.002
       );
-      groupMatrix = gIpf.result;
-      ipfStage1Iterations = gIpf.iterations;
-      ipfMaxErrPct = Math.max(ipfMaxErrPct, gIpf.maxErrPct);
+      distDropPoolByDist = gBlended.dropPoolByRegion;
+      ipfStage1Iterations = gBlended.swingIpfIterations;
+      ipfMaxErrPct = Math.max(ipfMaxErrPct, gBlended.swingIpfMaxErrPct);
+
+      let groupMatrix = gBlended.mashupMatrix;
+      if (districtUncertainty > 0) {
+        const noisyGroups = {};
+        for (const dist of districts) {
+          noisyGroups[dist.id] = sampleDirichletFromKeys(
+            groupMatrix[dist.id],
+            allGroupIds,
+            districtUncertainty,
+            distRng
+          );
+        }
+        const gIpf = applyIPFMatrixForRegions(
+          noisyGroups,
+          districts,
+          allGroupIds,
+          groupProvTarget,
+          null,
+          35,
+          0.002
+        );
+        groupMatrix = gIpf.result;
+        ipfStage1Iterations = Math.max(ipfStage1Iterations, gIpf.iterations);
+        ipfMaxErrPct = Math.max(ipfMaxErrPct, gIpf.maxErrPct);
+      }
       groupSimByDist = groupMatrix;
 
-      // AŞAMA 2: Grup içi Kayıp-Paylaşım Swing + İlçe Dirichlet + IPF (ilçe grup toplamı sabit, il parti toplamı kilitli)
+      // AŞAMA 2: Grup içi Yumuşak + Keskin Mashup -> Belirsizlik -> IPF
       for (const dist of districts) {
         rawDistrictMatrix[dist.id] = {};
       }
@@ -1624,7 +1925,6 @@ function computeDistrictSimulation(provId, provSimVotes, voteGroupCtx, districtU
             rawDistrictMatrix[dist.id][pid] = groupMatrix[dist.id][g.id] || 0;
           }
         } else {
-          let subMatrix = {};
           const rowTotalsByDist = {};
           const gProvBaseVal = groupProvBase[g.id] || 0;
           const gProvTargetVal = groupProvTarget[g.id] || 0;
@@ -1637,38 +1937,49 @@ function computeDistrictSimulation(provId, provSimVotes, voteGroupCtx, districtU
           }
 
           for (const dist of districts) {
-            const G_dg = groupMatrix[dist.id][g.id] || 0;
-            const b_dg = groupBaseByDist[dist.id][g.id] || 0;
-            rowTotalsByDist[dist.id] = G_dg;
-
-            if (G_dg <= 1e-9 || gProvTargetVal <= 1e-9) {
-              subMatrix[dist.id] = Object.fromEntries(g.members.map((pid) => [pid, 0]));
-              continue;
-            }
-
-            const inDistBase = {};
-            for (const pid of g.members) {
-              inDistBase[pid] = b_dg > 1e-9 ? ((dist.base[pid] || 0) / b_dg) * 100 : inBaseProv[pid];
-            }
-
-            let inGroupPct =
-              gProvBaseVal <= 1e-9
-                ? { ...inTargetProv }
-                : applyLossRedistributionSwing(g.members, inBaseProv, inTargetProv, inDistBase).proj;
-
-            if (districtUncertainty > 0) {
-              inGroupPct = sampleDirichletFromKeys(inGroupPct, g.members, districtUncertainty, distRng);
-            }
-
-            subMatrix[dist.id] = {};
-            for (const pid of g.members) {
-              subMatrix[dist.id][pid] = G_dg * ((inGroupPct[pid] || 0) / 100);
-            }
+            rowTotalsByDist[dist.id] = groupMatrix[dist.id][g.id] || 0;
           }
 
-          if (gProvTargetVal > 1e-9) {
+          const subBlended = computeBlendedGroupSubMatrix(
+            districts,
+            g.members,
+            inBaseProv,
+            inTargetProv,
+            provSimVotes,
+            gProvBaseVal,
+            gProvTargetVal,
+            rowTotalsByDist,
+            (dist, pid) => dist.base[pid] || 0,
+            (dist) => groupBaseByDist[dist.id][g.id] || 0,
+            swingSharpRatio,
+            35,
+            0.002
+          );
+
+          let subMatrix = subBlended.mashupSub;
+          ipfStage2Iterations = Math.max(ipfStage2Iterations, subBlended.subIpfIterations);
+          ipfMaxErrPct = Math.max(ipfMaxErrPct, subBlended.subIpfMaxErrPct);
+
+          if (districtUncertainty > 0 && gProvTargetVal > 1e-9) {
+            const noisySub = {};
+            for (const dist of districts) {
+              const G_dg = rowTotalsByDist[dist.id] || 0;
+              if (G_dg <= 1e-9) {
+                noisySub[dist.id] = Object.fromEntries(g.members.map((pid) => [pid, 0]));
+                continue;
+              }
+              const inPct = {};
+              for (const pid of g.members) {
+                inPct[pid] = ((subMatrix[dist.id][pid] || 0) / G_dg) * 100;
+              }
+              const sampledIn = sampleDirichletFromKeys(inPct, g.members, districtUncertainty, distRng);
+              noisySub[dist.id] = {};
+              for (const pid of g.members) {
+                noisySub[dist.id][pid] = G_dg * ((sampledIn[pid] || 0) / 100);
+              }
+            }
             const subIpf = applyIPFMatrixForRegions(
-              subMatrix,
+              noisySub,
               districts,
               g.members,
               provSimVotes,
@@ -1794,6 +2105,9 @@ function runSimulation() {
     normTarget[p.id] = totalTarget > 0 ? (raw / totalTarget) * 100 : p.base;
   }
 
+  const swingSharpPct = Math.max(0, Math.min(100, Math.round(Number(state.swingSharpRatio) ?? 50)));
+  const swingSoftPct = 100 - swingSharpPct;
+
   // 2. Stokastik Dirichlet Ulusal Örnekleme
   const isStochastic = state.uncertaintyNational > 0 || state.uncertaintyProvince > 0 || state.uncertaintyDistrict > 0;
   const rng = createMulberry32(state.simSeed);
@@ -1829,86 +2143,128 @@ function runSimulation() {
   const allPartyIds = PARTIES.map((p) => p.id);
 
   let rawProvinceMatrix = {};
+  let provSoftMatrix = null;
+  let provSharpMatrix = null;
+  let provMashupMatrix = null;
   let ipfApplied = false;
   let ipfIterations = 0;
   let ipfMaxErrPct = 0;
   let ipfStage1Iterations = 0;
   let ipfStage2Iterations = 0;
   const groupBaseByProv = {};
-  const provDropPoolByProv = {};
+  let provDropPoolByProv = {};
   const groupInternalDropByProv = {};
   let groupSimByProv = null;
 
   if (!voteGroupCtx.hasMultiMemberVoteGroup) {
-    // Tek aşamalı Kayıp-Paylaşım Swing + il bazlı Dirichlet + IPF
-    for (const prov of PROVINCES) {
-      const { proj, provDropPool } = applyLossRedistributionSwing(
-        allPartyIds,
-        nationalBaseByParty,
-        sampledNational,
-        prov.base
-      );
-      provDropPoolByProv[prov.id] = provDropPool;
-      rawProvinceMatrix[prov.id] =
-        state.uncertaintyProvince > 0
-          ? sampleDirichletFromPct(proj, state.uncertaintyProvince, rng)
-          : proj;
+    // 1) Tek aşamalı Yumuşak Geçiş + Keskin Geçiş Mashup (her biri ulusal hedefe IPF ile dengeli)
+    const blended = computeBlendedRegionalSwing(
+      PROVINCES,
+      allPartyIds,
+      nationalBaseByParty,
+      sampledNational,
+      (prov) => prov.base,
+      swingSharpPct,
+      45,
+      0.002
+    );
+    provSoftMatrix = blended.softMatrix;
+    provSharpMatrix = blended.sharpMatrix;
+    provMashupMatrix = blended.mashupMatrix;
+    provDropPoolByProv = blended.dropPoolByRegion;
+    ipfStage1Iterations = blended.swingIpfIterations;
+    ipfMaxErrPct = blended.swingIpfMaxErrPct;
+    if (swingSharpPct > 0 || state.ipfEnabled) {
+      ipfApplied = true;
     }
 
-    if (state.ipfEnabled) {
-      const ipfOut = applyIPF(rawProvinceMatrix, sampledNational, 45, 0.002);
-      rawProvinceMatrix = ipfOut.result;
-      ipfApplied = true;
-      ipfIterations = ipfOut.iterations;
-      ipfStage1Iterations = ipfOut.iterations;
-      ipfMaxErrPct = ipfOut.maxErrPct;
+    // 2) İl Bazlı Dirichlet Belirsizlik mashup sonucunun üzerinden uygulanır
+    if (state.uncertaintyProvince > 0) {
+      for (const prov of PROVINCES) {
+        rawProvinceMatrix[prov.id] = sampleDirichletFromPct(
+          provMashupMatrix[prov.id],
+          state.uncertaintyProvince,
+          rng
+        );
+      }
+      if (state.ipfEnabled) {
+        const ipfOut = applyIPF(rawProvinceMatrix, sampledNational, 45, 0.002);
+        rawProvinceMatrix = ipfOut.result;
+        ipfApplied = true;
+        ipfStage1Iterations = Math.max(ipfStage1Iterations, ipfOut.iterations);
+        ipfMaxErrPct = Math.max(ipfMaxErrPct, ipfOut.maxErrPct);
+      }
+    } else {
+      rawProvinceMatrix = provMashupMatrix;
     }
+    ipfIterations = ipfStage1Iterations;
   } else {
     // =====================================================================
-    // 2 AŞAMALI HİYERARŞİK KAYIP-PAYLAŞIM OY DAĞITIMI (GRUPLAR ARASI -> GRUP İÇİ)
+    // 2 AŞAMALI HİYERARŞİK YUMUŞAK + KESKİN OY DAĞITIMI (GRUPLAR ARASI -> GRUP İÇİ)
     // =====================================================================
     const allGroups = voteGroupCtx.allGroups;
     const allGroupIds = allGroups.map((g) => g.id);
     const groupBaseNational = Object.fromEntries(allGroups.map((g) => [g.id, g.base]));
     const groupTargetNational = Object.fromEntries(allGroups.map((g) => [g.id, g.target]));
 
-    // AŞAMA 1: Önce gruplar kendi aralarında Kayıp-Paylaşım Swing ile hesaplanır
-    let groupMatrix = {};
     for (const prov of PROVINCES) {
       const gBase = {};
       for (const g of allGroups) {
         gBase[g.id] = g.members.reduce((acc, pid) => acc + (prov.base[pid] || 0), 0);
       }
-
-      const { proj: gProj, provDropPool } = applyLossRedistributionSwing(
-        allGroupIds,
-        groupBaseNational,
-        groupTargetNational,
-        gBase
-      );
-
       groupBaseByProv[prov.id] = gBase;
-      provDropPoolByProv[prov.id] = provDropPool;
       groupInternalDropByProv[prov.id] = {};
-      groupMatrix[prov.id] =
-        state.uncertaintyProvince > 0
-          ? sampleDirichletFromKeys(gProj, allGroupIds, state.uncertaintyProvince, rng)
-          : gProj;
     }
 
-    if (state.ipfEnabled) {
-      const gIpf = applyIPFMatrix(groupMatrix, allGroupIds, groupTargetNational, null, 45, 0.002);
-      groupMatrix = gIpf.result;
-      ipfApplied = true;
-      ipfStage1Iterations = gIpf.iterations;
-      ipfMaxErrPct = Math.max(ipfMaxErrPct, gIpf.maxErrPct);
+    // AŞAMA 1: Gruplar arası Yumuşak + Keskin Mashup -> İl Belirsizliği -> IPF
+    const gBlended = computeBlendedRegionalSwing(
+      PROVINCES,
+      allGroupIds,
+      groupBaseNational,
+      groupTargetNational,
+      (prov) => groupBaseByProv[prov.id],
+      swingSharpPct,
+      45,
+      0.002
+    );
+    provDropPoolByProv = gBlended.dropPoolByRegion;
+    ipfStage1Iterations = gBlended.swingIpfIterations;
+    ipfMaxErrPct = Math.max(ipfMaxErrPct, gBlended.swingIpfMaxErrPct);
+    if (swingSharpPct > 0 || state.ipfEnabled) ipfApplied = true;
+
+    let groupMatrix = gBlended.mashupMatrix;
+    if (state.uncertaintyProvince > 0) {
+      const noisyGroupMat = {};
+      for (const prov of PROVINCES) {
+        noisyGroupMat[prov.id] = sampleDirichletFromKeys(
+          groupMatrix[prov.id],
+          allGroupIds,
+          state.uncertaintyProvince,
+          rng
+        );
+      }
+      if (state.ipfEnabled) {
+        const gIpf = applyIPFMatrix(noisyGroupMat, allGroupIds, groupTargetNational, null, 45, 0.002);
+        groupMatrix = gIpf.result;
+        ipfApplied = true;
+        ipfStage1Iterations = Math.max(ipfStage1Iterations, gIpf.iterations);
+        ipfMaxErrPct = Math.max(ipfMaxErrPct, gIpf.maxErrPct);
+      } else {
+        groupMatrix = noisyGroupMat;
+      }
     }
 
     groupSimByProv = groupMatrix;
 
-    // AŞAMA 2: Her çok üyeli grubun kendi içinde de Kayıp-Paylaşım Swing uygulanır
+    // AŞAMA 2: Her çok üyeli grubun kendi içinde Yumuşak + Keskin Mashup -> İl Belirsizliği -> IPF
+    provSoftMatrix = swingSoftPct > 0 ? {} : null;
+    provSharpMatrix = swingSharpPct > 0 ? {} : null;
+    provMashupMatrix = {};
     for (const prov of PROVINCES) {
       rawProvinceMatrix[prov.id] = {};
+      provMashupMatrix[prov.id] = {};
+      if (provSoftMatrix) provSoftMatrix[prov.id] = {};
+      if (provSharpMatrix) provSharpMatrix[prov.id] = {};
     }
 
     for (const g of allGroups) {
@@ -1916,67 +2272,78 @@ function runSimulation() {
         const pid = g.members[0];
         for (const prov of PROVINCES) {
           rawProvinceMatrix[prov.id][pid] = groupMatrix[prov.id][g.id] || 0;
+          provMashupMatrix[prov.id][pid] = gBlended.mashupMatrix[prov.id][g.id] || 0;
+          if (provSoftMatrix && gBlended.softMatrix) provSoftMatrix[prov.id][pid] = gBlended.softMatrix[prov.id][g.id] || 0;
+          if (provSharpMatrix && gBlended.sharpMatrix) provSharpMatrix[prov.id][pid] = gBlended.sharpMatrix[prov.id][g.id] || 0;
         }
       } else {
-        let subMatrix = {};
         const rowTotalsByProv = {};
-
-        // Grup içi ulusal baz ve hedef payları (%0..100 ölçeğinde)
         const inBaseNat = {};
         const inTargetNat = {};
         for (const pid of g.members) {
           inBaseNat[pid] = g.base > 1e-9 ? (PARTY_MAP[pid].base / g.base) * 100 : (100 / g.members.length);
           inTargetNat[pid] = g.target > 1e-9 ? ((sampledNational[pid] || 0) / g.target) * 100 : 0;
         }
+        for (const prov of PROVINCES) {
+          rowTotalsByProv[prov.id] = groupMatrix[prov.id][g.id] || 0;
+        }
+
+        const subBlended = computeBlendedGroupSubMatrix(
+          PROVINCES,
+          g.members,
+          inBaseNat,
+          inTargetNat,
+          sampledNational,
+          g.base,
+          g.target,
+          rowTotalsByProv,
+          (prov, pid) => prov.base[pid] || 0,
+          (prov) => groupBaseByProv[prov.id][g.id] || 0,
+          swingSharpPct,
+          45,
+          0.002
+        );
+
+        let subMatrix = subBlended.mashupSub;
+        ipfStage2Iterations = Math.max(ipfStage2Iterations, subBlended.subIpfIterations);
+        ipfMaxErrPct = Math.max(ipfMaxErrPct, subBlended.subIpfMaxErrPct);
 
         for (const prov of PROVINCES) {
-          const G_ig = groupMatrix[prov.id][g.id] || 0;
-          const b_ig = groupBaseByProv[prov.id][g.id] || 0;
-          rowTotalsByProv[prov.id] = G_ig;
-
-          if (G_ig <= 1e-9 || g.target <= 1e-9) {
-            subMatrix[prov.id] = Object.fromEntries(g.members.map((pid) => [pid, 0]));
-            groupInternalDropByProv[prov.id][g.id] = 0;
-            continue;
-          }
-
-          // Grup içi il baz payları (%0..100 ölçeğinde)
-          const inProvBase = {};
+          groupInternalDropByProv[prov.id][g.id] = subBlended.internalDropByRegion[prov.id] || 0;
           for (const pid of g.members) {
-            inProvBase[pid] = b_ig > 1e-9 ? ((prov.base[pid] || 0) / b_ig) * 100 : inBaseNat[pid];
-          }
-
-          let inGroupPct;
-          let internalDropPct = 0;
-          if (g.base <= 1e-9) {
-            inGroupPct = { ...inTargetNat };
-          } else {
-            const swingIn = applyLossRedistributionSwing(g.members, inBaseNat, inTargetNat, inProvBase);
-            inGroupPct = swingIn.proj;
-            internalDropPct = swingIn.provDropPool;
-          }
-
-          // İldeki grup içi kayıp havuzu (puan cinsinden yaklaşık)
-          groupInternalDropByProv[prov.id][g.id] = G_ig * (internalDropPct / 100);
-
-          // İl bazlı belirsizlik aktifse grup içi paylaşıma da stokastik varyasyon ekle
-          if (state.uncertaintyProvince > 0) {
-            inGroupPct = sampleDirichletFromKeys(inGroupPct, g.members, state.uncertaintyProvince, rng);
-          }
-
-          // Grup toplamına (G_ig) tam ölçekle
-          subMatrix[prov.id] = {};
-          for (const pid of g.members) {
-            subMatrix[prov.id][pid] = G_ig * ((inGroupPct[pid] || 0) / 100);
+            provMashupMatrix[prov.id][pid] = subBlended.mashupSub[prov.id][pid] || 0;
+            if (provSoftMatrix && subBlended.softSub) provSoftMatrix[prov.id][pid] = subBlended.softSub[prov.id][pid] || 0;
+            if (provSharpMatrix && subBlended.sharpSub) provSharpMatrix[prov.id][pid] = subBlended.sharpSub[prov.id][pid] || 0;
           }
         }
 
-        // Grup içi IPF (RAS): Her ilde parti toplamı = G_ig (sabit), ulusal parti toplamı = sampledNational[pid]
-        if (state.ipfEnabled && g.target > 1e-9) {
-          const subIpf = applyIPFMatrix(subMatrix, g.members, sampledNational, rowTotalsByProv, 45, 0.002);
-          subMatrix = subIpf.result;
-          ipfStage2Iterations = Math.max(ipfStage2Iterations, subIpf.iterations);
-          ipfMaxErrPct = Math.max(ipfMaxErrPct, subIpf.maxErrPct);
+        // İl bazlı belirsizlik aktifse grup içi mashup sonucunun üzerinden stokastik varyasyon ekle
+        if (state.uncertaintyProvince > 0 && g.target > 1e-9) {
+          const noisySub = {};
+          for (const prov of PROVINCES) {
+            const G_ig = rowTotalsByProv[prov.id] || 0;
+            if (G_ig <= 1e-9) {
+              noisySub[prov.id] = Object.fromEntries(g.members.map((pid) => [pid, 0]));
+              continue;
+            }
+            const inPct = {};
+            for (const pid of g.members) {
+              inPct[pid] = ((subMatrix[prov.id][pid] || 0) / G_ig) * 100;
+            }
+            const sampledIn = sampleDirichletFromKeys(inPct, g.members, state.uncertaintyProvince, rng);
+            noisySub[prov.id] = {};
+            for (const pid of g.members) {
+              noisySub[prov.id][pid] = G_ig * ((sampledIn[pid] || 0) / 100);
+            }
+          }
+          if (state.ipfEnabled) {
+            const subIpf = applyIPFMatrix(noisySub, g.members, sampledNational, rowTotalsByProv, 45, 0.002);
+            subMatrix = subIpf.result;
+            ipfStage2Iterations = Math.max(ipfStage2Iterations, subIpf.iterations);
+            ipfMaxErrPct = Math.max(ipfMaxErrPct, subIpf.maxErrPct);
+          } else {
+            subMatrix = noisySub;
+          }
         }
 
         for (const prov of PROVINCES) {
@@ -2054,6 +2421,9 @@ function runSimulation() {
     provinceResults[prov.id] = {
       province: prov,
       simVotes,
+      softVotes: provSoftMatrix ? provSoftMatrix[prov.id] : null,
+      sharpVotes: provSharpMatrix ? provSharpMatrix[prov.id] : null,
+      mashupVotes: provMashupMatrix ? provMashupMatrix[prov.id] : null,
       ranked,
       winnerId,
       baseWinnerId,
@@ -2218,7 +2588,8 @@ function runSimulation() {
           provRes.simVotes,
           voteGroupCtx,
           state.uncertaintyDistrict,
-          state.simSeed
+          state.simSeed,
+          swingSharpPct
         );
         if (dSim) {
           districtDemos[pidNum] = dSim;
@@ -2247,6 +2618,8 @@ function runSimulation() {
   return {
     districtDemos,
     districtSummary,
+    swingSoftPct,
+    swingSharpPct,
     totalTarget,
     normTarget,
     totalWeightedVotes: totalWeightedSum,

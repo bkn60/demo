@@ -131,9 +131,30 @@ function updatePartyControlsUI(activeInputPartyId = null) {
     }
   }
 
+  updateSwingBlendUI();
   updateUncertaintyUI();
   renderVoteGroupsUI();
   renderAlliancesUI();
+}
+
+function updateSwingBlendUI() {
+  const sharp = Math.max(0, Math.min(100, Math.round(Number(state.swingSharpRatio) ?? 50)));
+  const soft = 100 - sharp;
+
+  const slider = document.getElementById('swingSharpRatioSlider');
+  if (slider) slider.value = sharp;
+  const softLbl = document.getElementById('swingSoftLabel');
+  if (softLbl) softLbl.textContent = `Yumuşak: %${soft}`;
+  const sharpLbl = document.getElementById('swingSharpLabel');
+  if (sharpLbl) sharpLbl.textContent = `Keskin: %${sharp}`;
+
+  document.querySelectorAll('.swing-preset-btn').forEach((btn) => {
+    const presetVal = Number(btn.getAttribute('data-swing-preset'));
+    const active = presetVal === sharp;
+    btn.className = active
+      ? 'swing-preset-btn px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-sky-600 text-white border border-sky-600 transition shadow-xs'
+      : 'swing-preset-btn px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-white hover:bg-sky-100 text-sky-900 border border-sky-200 transition';
+  });
 }
 
 function formatUncertaintyLabel(val) {
@@ -2988,14 +3009,23 @@ function renderProvinceProof(res) {
     `);
   }
 
-  // Kayıp-Paylaşım Swing & İl Yarış Özet Kanıtı
+  // Yumuşak / Keskin Geçiş Karışımı & İl Yarış Özet Kanıtı
   const top1 = res.ranked[0];
   const top2 = res.ranked[1];
   const p1 = PARTY_MAP[top1.id];
   const p2 = PARTY_MAP[top2.id];
   const gap = top1.val - top2.val;
   const dropPool = res.provDropPool || 0;
-  const gainChips = !sim.hasMultiMemberVoteGroup
+  const softPct = sim.swingSoftPct ?? 50;
+  const sharpPct = sim.swingSharpPct ?? 50;
+  const blendBadgeText =
+    sharpPct === 0
+      ? '%100 Yumuşak Geçiş'
+      : sharpPct === 100
+        ? '%100 Keskin Geçiş'
+        : `%${softPct} Yumuşak + %${sharpPct} Keskin`;
+
+  const gainChips = !sim.hasMultiMemberVoteGroup && softPct > 0
     ? PARTIES.filter((p) => (sim.partyMeta[p.id]?.gainShare || 0) > 0.0005)
         .sort((a, b) => sim.partyMeta[b.id].gainShare - sim.partyMeta[a.id].gainShare)
         .slice(0, 4)
@@ -3003,27 +3033,39 @@ function renderProvinceProof(res) {
         .join(' · ')
     : '';
 
+  const topBlendCompareHtml =
+    softPct > 0 && sharpPct > 0 && res.softVotes && res.sharpVotes
+      ? (() => {
+          const s1 = res.softVotes[top1.id] || 0;
+          const h1 = res.sharpVotes[top1.id] || 0;
+          const m1 = res.mashupVotes ? (res.mashupVotes[top1.id] || 0) : top1.val;
+          return `<br /><strong>${p1.short}</strong> geçiş karşılaştırması: Yumuşak <strong>%${s1.toFixed(2)}</strong> · Keskin <strong>%${h1.toFixed(2)}</strong> → Karışım <strong>%${m1.toFixed(2)}</strong>${
+            state.uncertaintyProvince > 0 ? ` (Belirsizlik sonrası: <strong>%${top1.val.toFixed(2)}</strong>)` : ''
+          }.`;
+        })()
+      : '';
+
   htmlParts.push(`
     <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
-      <div class="font-bold text-slate-900">İl Yarış &amp; Kayıp-Paylaşım Swing Özeti</div>
+      <div class="font-bold text-slate-900 flex items-center justify-between gap-2">
+        <span>İl Yarış &amp; Geçiş Modeli Özeti</span>
+        <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 border border-sky-200">${blendBadgeText}</span>
+      </div>
       <p class="text-[11px] text-slate-600 leading-relaxed tabular-nums">
         <strong>${prov.name}</strong> ilinde <strong>${p1.short}</strong> (%${top1.val.toFixed(2)}), en yakın rakibi
         <strong>${p2.short}</strong> (%${top2.val.toFixed(2)}) önünde <strong>+${gap.toFixed(2)} puan</strong> farkla 1. sırada.
+        ${topBlendCompareHtml}
         ${
-          dropPool > 0.005
-            ? `<br />Bu ilde ${sim.hasMultiMemberVoteGroup ? 'düşen grupların' : 'düşen partilerin'} bıraktığı toplam oy havuzu: <strong>${dropPool.toFixed(2)} puan</strong>${
+          softPct > 0 && dropPool > 0.005
+            ? `<br />Yumuşak geçişte ${sim.hasMultiMemberVoteGroup ? 'düşen grupların' : 'düşen partilerin'} bıraktığı oy havuzu: <strong>${dropPool.toFixed(2)} puan</strong>${
                 gainChips ? ` (Artan payları: ${gainChips})` : ''
               }.`
             : ''
         }
         <br />${
           sim.hasMultiMemberVoteGroup
-            ? sim.ipfApplied
-              ? `2 aşamalı Kayıp-Paylaşım grup dağılımı + IPF (${sim.ipfStage1Iterations}+${sim.ipfStage2Iterations} iterasyon) uygulandı.`
-              : '2 aşamalı Kayıp-Paylaşım grup dağılımı (IPF kapalı) uygulandı.'
-            : sim.ipfApplied
-              ? `Kayıp-Paylaşım Swing + IPF (${sim.ipfIterations} iterasyon) uygulandı.`
-              : 'Ham Kayıp-Paylaşım Swing dağılımı (IPF kapalı) uygulandı.'
+            ? `2 aşamalı grup dağılımı (${blendBadgeText}) + IPF (${sim.ipfStage1Iterations}+${sim.ipfStage2Iterations} iterasyon) uygulandı.`
+            : `İl dağılımı (${blendBadgeText}) + IPF (${sim.ipfIterations} iterasyon) uygulandı.`
         }
       </p>
     </div>

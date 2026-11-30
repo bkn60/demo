@@ -34,7 +34,7 @@
             Türkiye Seçim Simülasyonu <span class="align-middle text-[10px] font-black px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-900 border border-indigo-200 ml-1">v11 · 973 İLÇE DENEME</span>
           </h1>
           <p class="text-[11px] sm:text-xs text-slate-500 truncate">
-            2023 Bazlı Kayıp-Paylaşım Swing &amp; 2 Aşamalı Grup Modeli · Dirichlet + IPF · İttifak Sistemi · D'Hondt &amp; Milli Bakiye
+            Yumuşak &amp; Keskin Geçiş Karışımı (50/50) · 2 Aşamalı Grup Modeli · Dirichlet + IPF · İttifak Sistemi · D'Hondt &amp; Milli Bakiye
           </p>
         </div>
       </div>
@@ -69,10 +69,12 @@
     <!-- Açılır Metodoloji Rehberi -->
     <div id="methodologyDrawer" class="hidden border-t border-slate-200 bg-slate-50/90">
       <div class="max-w-[1600px] mx-auto px-3 sm:px-5 py-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 text-xs text-slate-700">
-        <div class="bg-white p-3.5 rounded-xl border border-slate-200 space-y-1.5">
-          <div class="font-bold text-slate-900">1. 2023 Bazlı Kayıp-Paylaşım Modeli (Swing)</div>
+        <div class="bg-white p-3.5 rounded-xl border border-sky-200 bg-sky-50/20 space-y-1.5">
+          <div class="font-bold text-slate-900">1. Yumuşak &amp; Keskin Geçiş Karışımı (Swing Mashup)</div>
           <p class="leading-relaxed">
-            Ulusal baz oyuna göre <span class="font-semibold">düşen</span> her parti tüm illerde aynı oranda (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">hedef / baz</code>, örn. 20/25 = 0,8 → %20 düşüş) geriler. Her ilde düşen partilerin bıraktığı toplam oy havuzu (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">Lᵢ</code>), <span class="font-semibold">artan</span> partilere ulusal artış payları (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">Δₚ / toplam düşüş</code>) oranında eklenir.
+            <span class="font-semibold">Yumuşak Geçiş (Kayıp-Paylaşım):</span> Düşen partiler <code class="px-1 bg-white rounded font-mono text-[11px]">hedef / baz</code> oranında geriler; bıraktıkları oy havuzu (<code class="px-1 bg-white rounded font-mono text-[11px]">Lᵢ</code>) artan partilere ulusal artış paylarıyla eklenir.
+            <span class="font-semibold">Keskin Geçiş (Katsayılı):</span> Artan ve düşen tüm partiler her il ve ilçede <code class="px-1 bg-white rounded font-mono text-[11px]">hedef / baz</code> katsayısıyla çarpılır (örn. 25→50 için 2×, 20→15 için 0,75×), satır toplamı 100'e ve iller/ilçeler üst birim hedefine IPF ile dengelenir.
+            Slider (varsayılan <span class="font-semibold">50/50</span>) iki sistemin sonuçlarını karıştırır; gruplar arası/grup içi hesaplarda da uygulanır ve <span class="font-semibold">Dirichlet belirsizliği</span> bu karışım üzerinden çalıştırılır.
           </p>
         </div>
 
@@ -531,6 +533,56 @@
           >
             Sıfırla
           </button>
+        </div>
+
+        <!-- OY DAĞITIM GEÇİŞ SİSTEMİ: YUMUŞAK ↔ KESKİN GEÇİŞ KARIŞIMI -->
+        <div class="p-3.5 rounded-xl border border-sky-200 bg-sky-50/45 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-1.5">
+            <div class="flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full bg-sky-600"></span>
+              <span class="text-xs font-extrabold text-sky-950">Oy Dağıtım Geçişi (Yumuşak ↔ Keskin)</span>
+            </div>
+            <div class="flex items-center gap-1">
+              <button type="button" data-swing-preset="0" class="swing-preset-btn px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-white hover:bg-sky-100 text-sky-900 border border-sky-200 transition">
+                Yumuşak
+              </button>
+              <button type="button" data-swing-preset="50" class="swing-preset-btn px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-sky-600 text-white border border-sky-600 transition shadow-xs">
+                50/50
+              </button>
+              <button type="button" data-swing-preset="100" class="swing-preset-btn px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-white hover:bg-sky-100 text-sky-900 border border-sky-200 transition">
+                Keskin
+              </button>
+            </div>
+          </div>
+
+          <div class="space-y-1.5 text-[11px]">
+            <div class="flex items-center justify-between font-bold tabular-nums">
+              <span id="swingSoftLabel" class="text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                Yumuşak: %50
+              </span>
+              <span id="swingSharpLabel" class="text-sky-900 bg-white border border-sky-200 px-2 py-0.5 rounded-md">
+                Keskin: %50
+              </span>
+            </div>
+            <input
+              id="swingSharpRatioSlider"
+              type="range"
+              min="0"
+              max="100"
+              step="1"
+              value="50"
+              class="w-full h-1.5 bg-sky-200 rounded-lg cursor-pointer"
+            />
+            <div class="flex justify-between text-[9.5px] text-sky-900/70">
+              <span>%100 Yumuşak (Kayıp-Paylaşım)</span>
+              <span>50 / 50</span>
+              <span>%100 Keskin (Katsayılı)</span>
+            </div>
+          </div>
+
+          <p class="text-[10px] text-sky-950/80 leading-snug">
+            İllerde, ilçelerde ve oy gruplarında <strong>Yumuşak</strong> ve <strong>Keskin (hedef/baz katsayılı + IPF)</strong> sonuçları bu oranda birleştirilir; belirsizlik bu karışım üzerinden uygulanır.
+          </p>
         </div>
 
         <!-- BELİRSİZLİK (DİRİCHLET) & IPF KONTROL KUTUSU -->
@@ -1070,12 +1122,12 @@
   <script src="js/data.js?v=11.1"></script>
   <script src="js/presidential.js?v=11.5"></script>
   <script src="js/turkey-districts-data.js?v=11.2"></script>
-  <script src="js/state.js?v=11.6"></script>
+  <script src="js/state.js?v=11.7"></script>
   <script src="js/math.js?v=11.1"></script>
-  <script src="js/engine.js?v=11.1"></script>
+  <script src="js/engine.js?v=11.7"></script>
   <script src="js/turkey-map-data.js?v=11.1"></script>
-  <script src="js/map.js?v=11.6"></script>
-  <script src="js/ui.js?v=11.6"></script>
-  <script src="js/main.js?v=11.6"></script>
+  <script src="js/map.js?v=11.7"></script>
+  <script src="js/ui.js?v=11.7"></script>
+  <script src="js/main.js?v=11.7"></script>
 </body>
 </html>

@@ -1995,6 +1995,15 @@ function renderSummaryCards() {
   });
 
   const isDistLevel = state.mapLevel === 'district';
+  const zoomedPid = !isDistLevel && state.zoomedProvinceId ? Number(state.zoomedProvinceId) : null;
+  const zoomedProvObj = zoomedPid ? PROVINCE_MAP[zoomedPid] : null;
+  const exitZoomBtn = document.getElementById('mapExitProvinceZoomBtn');
+  if (exitZoomBtn) {
+    exitZoomBtn.classList.toggle('hidden', !zoomedProvObj);
+    if (zoomedProvObj) {
+      exitZoomBtn.textContent = `← ${zoomedProvObj.name} İlçelerinden Çık`;
+    }
+  }
   const isMapPartyMode = state.mapMode === 'party';
   const isMapAllianceMode = state.mapMode === 'alliance';
   const activeMapParty = PARTY_MAP[state.mapPartyId] || PARTIES[0];
@@ -2010,14 +2019,25 @@ function renderSummaryCards() {
     const isSinglePres = state.presMapMode === 'candidate';
     const actCand = pSim.candById[state.presMapCandId] || pSim.candidates[0];
     if (mapTitleEl) {
-      mapTitleEl.textContent = isSinglePres && actCand
-        ? `${isDistLevel ? '973 İlçe' : '81 İl'} · CB ${roundLbl} · ${actCand.name} Oy Dağılımı`
-        : `${isDistLevel ? '973 İlçe' : '81 İl'} · Cumhurbaşkanlığı ${roundLbl} Haritası`;
+      if (zoomedProvObj) {
+        const dCnt = pSim.districtDemos?.[zoomedPid]?.districts?.length || 0;
+        mapTitleEl.textContent = isSinglePres && actCand
+          ? `${zoomedProvObj.plate} ${zoomedProvObj.name} (${dCnt} İlçe) · CB ${roundLbl} · ${actCand.name}`
+          : `${zoomedProvObj.plate} ${zoomedProvObj.name} İlçe Haritası (${dCnt} İlçe) · CB ${roundLbl}`;
+      } else {
+        mapTitleEl.textContent = isSinglePres && actCand
+          ? `${isDistLevel ? '973 İlçe' : '81 İl'} · CB ${roundLbl} · ${actCand.name} Oy Dağılımı`
+          : `${isDistLevel ? '973 İlçe' : '81 İl'} · Cumhurbaşkanlığı ${roundLbl} Haritası`;
+      }
     }
     if (mapSubEl) {
-      mapSubEl.textContent = isSinglePres && actCand
-        ? `${actCand.name} adayının ${isDistLevel ? '973 ilçedeki' : '81 ildeki'} CB ${roundLbl} oy yoğunluğu (açıktan koyuya).`
-        : `Cumhurbaşkanlığı ${roundLbl} sonuçlarına göre ${isDistLevel ? '973 ilçedeki' : '81 ildeki'} 1. adaylar; tıklayarak ilçe CB haritasını ve hesaplama kanıtını inceleyin.`;
+      if (zoomedProvObj) {
+        mapSubEl.textContent = `Haritada yalnızca ${zoomedProvObj.name} ilçeleri gösteriliyor. İlçe üzerine gelerek oy oranlarını görün, başka bir ile tıklayarak o ile geçin.`;
+      } else {
+        mapSubEl.textContent = isSinglePres && actCand
+          ? `${actCand.name} adayının ${isDistLevel ? '973 ilçedeki' : '81 ildeki'} CB ${roundLbl} oy yoğunluğu (açıktan koyuya).`
+          : `Cumhurbaşkanlığı ${roundLbl} sonuçlarına göre ${isDistLevel ? '973 ilçedeki' : '81 ildeki'} 1. adaylar; tıklayarak o ile yakınlaşıp ilçelerini görün.`;
+      }
     }
     const pLeg = document.getElementById('mapPartyLegendBar');
     const aLeg = document.getElementById('mapAllianceLegendBar');
@@ -2028,7 +2048,18 @@ function renderSummaryCards() {
     renderPresidentialRunoffPanel();
   } else {
     if (mapTitleEl) {
-      if (isMapPartyMode) {
+      if (zoomedProvObj) {
+        const dCnt = sim.districtDemos?.[zoomedPid]?.districts?.length || 0;
+        if (isMapPartyMode) {
+          mapTitleEl.textContent = `${zoomedProvObj.plate} ${zoomedProvObj.name} (${dCnt} İlçe) · ${activeMapParty.short} Oy Dağılımı`;
+        } else if (isMapAllianceMode) {
+          mapTitleEl.textContent = focusedAllianceObj
+            ? `${zoomedProvObj.plate} ${zoomedProvObj.name} (${dCnt} İlçe) · ${focusedAllianceObj.name}`
+            : `${zoomedProvObj.plate} ${zoomedProvObj.name} (${dCnt} İlçe) · İttifak Görünümü`;
+        } else {
+          mapTitleEl.textContent = `${zoomedProvObj.plate} ${zoomedProvObj.name} İlçe Haritası (${dCnt} İlçe)`;
+        }
+      } else if (isMapPartyMode) {
         mapTitleEl.textContent = isDistLevel
           ? `973 İlçe · ${activeMapParty.short} Oy Dağılımı`
           : `81 İl · ${activeMapParty.short} Oy Dağılımı`;
@@ -2047,7 +2078,9 @@ function renderSummaryCards() {
       }
     }
     if (mapSubEl) {
-      if (isMapPartyMode) {
+      if (zoomedProvObj) {
+        mapSubEl.textContent = `Haritada yalnızca ${zoomedProvObj.name} ilçeleri gösteriliyor. İlçeye tıklayarak detay tablosunda seçebilir, başka ile tıklayarak geçiş yapabilirsiniz.`;
+      } else if (isMapPartyMode) {
         mapSubEl.textContent = isDistLevel
           ? `${activeMapParty.name} partisinin 973 ilçedeki oy yoğunluğu (açıktan koyuya). Bir ilçeye tıklayarak il detayını açabilirsiniz.`
           : `${activeMapParty.name} partisinin 81 ildeki oy yoğunluğu ve kazandığı milletvekilleri (açıktan koyuya).`;
@@ -2057,8 +2090,8 @@ function renderSummaryCards() {
           : `İttifakların ve bağımsız partilerin ${isDistLevel ? '973 ilçedeki' : '81 ildeki'} toplam oyuna göre 1. olan bloklar ve ittifak bazlı vekiller.`;
       } else {
         mapSubEl.textContent = isDistLevel
-          ? '973 ilçenin tamamını ülke genelinde görün; fare tekerleğiyle yakınlaştırın, bir ilçeye tıklayarak o ilin detay haritasını açın.'
-          : 'İllerin üzerine gelerek oy ve vekil dağılımını görün; tıklayarak o ilin ilçe haritasını ve hesaplama kanıtını inceleyin.';
+          ? '973 ilçenin tamamını ülke genelinde görün; fare tekerleğiyle yakınlaştırın, bir ilçeye tıklayarak o ile yakınlaşın.'
+          : 'İllerin üzerine gelerek oy ve vekil dağılımını görün; tıklayarak o ile yakınlaşıp ilçelerini haritada inceleyin.';
       }
     }
     renderMainMapPartyLegend();
@@ -2069,7 +2102,7 @@ function renderSummaryCards() {
 
   const dotSel = document.getElementById('seatDotSizeSelect');
   if (dotSel) {
-    const disableDots = isDistLevel || isPresView;
+    const disableDots = isDistLevel || isPresView || Boolean(zoomedPid);
     dotSel.disabled = disableDots;
     dotSel.classList.toggle('opacity-50', disableDots);
     dotSel.classList.toggle('cursor-not-allowed', disableDots);
@@ -3095,13 +3128,8 @@ function renderTableBody() {
     tbody.querySelectorAll('[data-table-prov]').forEach((tr) => {
       tr.addEventListener('click', () => {
         const pid = Number(tr.getAttribute('data-table-prov'));
-        selectProvince(pid);
-        const demoCard = document.getElementById('provinceDistrictCard');
-        if (demoCard && !demoCard.classList.contains('hidden')) {
-          demoCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        } else {
-          document.getElementById('detailProvinceTitle').scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
+        selectProvince(pid, null, true);
+        document.getElementById('mapContainer')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       });
     });
     return;
@@ -3196,13 +3224,8 @@ function renderTableBody() {
   tbody.querySelectorAll('[data-table-prov]').forEach((tr) => {
     tr.addEventListener('click', () => {
       const pid = Number(tr.getAttribute('data-table-prov'));
-      selectProvince(pid);
-      const demoCard = document.getElementById('provinceDistrictCard');
-      if (demoCard && !demoCard.classList.contains('hidden')) {
-        demoCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      } else {
-        document.getElementById('detailProvinceTitle').scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
+      selectProvince(pid, null, true);
+      document.getElementById('mapContainer')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     });
   });
 }
@@ -3221,8 +3244,8 @@ function renderDistrictDemoPanel() {
   if (topToggleChk) topToggleChk.checked = state.showProvinceDistrictPanel;
   if (detailToggleBtn) {
     detailToggleBtn.textContent = state.showProvinceDistrictPanel
-      ? '🗺️ İlçe Panelini Gizle'
-      : '🗺️ İlçe Haritasını Göster';
+      ? '📊 İlçe Verilerini Gizle'
+      : '📊 İlçe Verilerini Göster';
   }
 
   if (!state.showProvinceDistrictPanel) {
@@ -3251,7 +3274,7 @@ function renderDistrictDemoPanel() {
   // Başlık ve Veri Kaynağı Rozeti
   const titleEl = document.getElementById('provinceDistrictCardTitle');
   if (titleEl) {
-    titleEl.textContent = `${provObj ? provObj.plate + ' ' : ''}${distSim.provName} İlçe Haritası & Verileri (${distSim.districts.length} İlçe)`;
+    titleEl.textContent = `${provObj ? provObj.plate + ' ' : ''}${distSim.provName} İlçe Verileri & Karşılaştırma (${distSim.districts.length} İlçe)`;
   }
 
   const sourceBadge = document.getElementById('provinceDistrictSourceBadge');
@@ -3311,7 +3334,7 @@ function renderDistrictDemoPanel() {
     const pDistSim = presSim.districtDemos[pid];
 
     if (titleEl) {
-      titleEl.textContent = `${provObj ? provObj.plate + ' ' : ''}${distSim.provName} · Cumhurbaşkanlığı ${roundLbl} İlçe Haritası (${distSim.districts.length} İlçe)`;
+      titleEl.textContent = `${provObj ? provObj.plate + ' ' : ''}${distSim.provName} · Cumhurbaşkanlığı ${roundLbl} İlçe Verileri (${distSim.districts.length} İlçe)`;
     }
 
     const pLeg = document.getElementById('districtPartyLegendBar');
@@ -3346,8 +3369,7 @@ function renderDistrictDemoPanel() {
       <span class="font-semibold text-violet-900">${ipfDesc}</span>
     `;
 
-    renderDistrictMapPresLegend(pDistSim);
-    renderDistrictMap(distSim);
+
 
     const selRes = pDistSim.districtResults[state.selectedDistrictId];
     const selDist = selRes.district;
@@ -3534,10 +3556,7 @@ function renderDistrictDemoPanel() {
     <span class="font-semibold text-amber-900">${ipfDesc}</span>
   `;
 
-  // Seçili ilin tek parti / ittifak skalası ve ilçe SVG haritasını çiz/güncelle
-  renderDistrictMapPartyLegend(distSim);
-  renderDistrictMapAllianceLegend(distSim);
-  renderDistrictMap(distSim);
+
 
   // Seçili ilçe detay kutusu
   const selRes = distSim.districtResults[state.selectedDistrictId];

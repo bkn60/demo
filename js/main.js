@@ -21,7 +21,7 @@ function showToast(msg) {
   toastTimer = setTimeout(() => el.classList.add('hidden'), 3000);
 }
 
-function selectProvince(provId, preferredDistrictId = null) {
+function selectProvince(provId, preferredDistrictId = null, zoomOnMainMap = false) {
   const pid = Number(provId);
   if (!PROVINCE_MAP[pid]) return;
   state.selectedProvinceId = pid;
@@ -33,7 +33,18 @@ function selectProvince(provId, preferredDistrictId = null) {
     state.selectedDistrictId = distSim?.defaultDistrictId || distSim?.districts?.[0]?.id || null;
   }
 
+  if (zoomOnMainMap) {
+    state.mapLevel = 'province';
+    state.zoomedProvinceId = pid;
+  } else if (state.zoomedProvinceId !== null) {
+    state.zoomedProvinceId = pid;
+  }
+
+  renderSummaryCards();
   updateMapVisuals();
+  if (state.zoomedProvinceId === pid && state.mapLevel === 'province') {
+    zoomMainMapToProvince(pid);
+  }
   try {
     renderDistrictDemoPanel();
   } catch (err) {
@@ -48,10 +59,7 @@ function selectProvince(provId, preferredDistrictId = null) {
 function selectProvinceAndDistrict(provId, distId) {
   const pid = Number(provId);
   if (!PROVINCE_MAP[pid]) return;
-  if (!state.showProvinceDistrictPanel) {
-    state.showProvinceDistrictPanel = true;
-  }
-  selectProvince(pid, distId);
+  selectProvince(pid, distId, true);
   const distName = state.sim?.districtDemos?.[pid]?.districtResults?.[distId]?.district?.name;
   const provName = PROVINCE_MAP[pid].name;
   if (distName) {
@@ -61,7 +69,7 @@ function selectProvinceAndDistrict(provId, distId) {
 
 function selectDistrict(distId) {
   state.selectedDistrictId = distId;
-  if (state.mapLevel === 'district') {
+  if (state.mapLevel === 'district' || state.zoomedProvinceId) {
     updateMapVisuals();
   }
   renderDistrictDemoPanel();
@@ -69,8 +77,11 @@ function selectDistrict(distId) {
 
 function setMapLevel(level) {
   if (level !== 'province' && level !== 'district') return;
-  if (state.mapLevel === level) return;
+  if (state.mapLevel === level && !state.zoomedProvinceId) return;
   state.mapLevel = level;
+  if (level === 'district') {
+    state.zoomedProvinceId = null;
+  }
   renderSummaryCards();
   updateMapVisuals();
   if (level === 'district') {
@@ -970,9 +981,18 @@ function bindAllEvents() {
   const zoomInBtn = document.getElementById('mapZoomInBtn');
   const zoomOutBtn = document.getElementById('mapZoomOutBtn');
   const zoomResetBtn = document.getElementById('mapZoomResetBtn');
+  const exitProvZoomBtn = document.getElementById('mapExitProvinceZoomBtn');
+  const focusSelProvBtn = document.getElementById('focusSelectedProvinceMapBtn');
   if (zoomInBtn) zoomInBtn.addEventListener('click', () => zoomMainMap(1.5));
   if (zoomOutBtn) zoomOutBtn.addEventListener('click', () => zoomMainMap(1 / 1.5));
-  if (zoomResetBtn) zoomResetBtn.addEventListener('click', resetMainMapZoom);
+  if (zoomResetBtn) zoomResetBtn.addEventListener('click', () => resetMainMapZoom(true));
+  if (exitProvZoomBtn) exitProvZoomBtn.addEventListener('click', () => resetMainMapZoom(true));
+  if (focusSelProvBtn) {
+    focusSelProvBtn.addEventListener('click', () => {
+      selectProvince(state.selectedProvinceId, null, true);
+      document.getElementById('mapContainer')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+  }
 
   // Seçili il ilçe haritası paneli aç/kapa & kontroller
   const distPanelChk = document.getElementById('showProvinceDistrictPanelToggle');

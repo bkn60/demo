@@ -39,12 +39,13 @@ const state = {
   uncertaintyProvince: 0, // İl bazlı belirsizlik katsayısı (0: değişim yok .. 100: mutlak rastgelelik)
   uncertaintyDistrict: 0, // İlçe bazlı belirsizlik katsayısı (0: değişim yok .. 100: mutlak rastgelelik · 81 İl / 973 İlçe)
   mapLevel: 'province',   // 'province' (81 İl) | 'district' (973 İlçe Türkiye Geneli)
-  showProvinceDistrictPanel: true, // Seçili ilin ilçe haritası ve verileri panelini göster
-  selectedDistrictId: null,        // Seçili ilin ilçe haritasında aktif ilçe ID'si
+  zoomedProvinceId: null, // Ana haritada tıklanarak yakınlaşılan il ID'si (yalnızca o ilin ilçeleri görünür)
+  showProvinceDistrictPanel: true, // Seçili ilin ilçe verileri ve tablosu panelini göster
+  selectedDistrictId: null,        // Seçili ilin aktif ilçe ID'si
   districtMapMode: 'winner',       // 'winner' | 'flipped' | 'party' | 'alliance'
-  districtMapPartyId: 'akp',       // Tek parti ilçe haritasında seçili parti
+  districtMapPartyId: 'akp',       // Tek parti ilçe görünümünde seçili parti
   districtMapAllianceFocusId: 'all', // 'all' (kazanan ittifak/blok) | ittifak id'si
-  showDistrictLabels: true,        // İlçe adlarını seçili il haritasında göster
+  showDistrictLabels: true,        // Yakınlaşılan ilde ilçe adlarını göster
   districtDataVersion: 0,          // CSV/JSON ile dışarıdan 2023 verisi yüklendikçe artar
   ipfEnabled: true,       // IPF (RAS) ulusal dengeleme
   simSeed: 20230514,      // Deterministik PRNG tohumu

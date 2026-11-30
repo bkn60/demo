@@ -565,6 +565,8 @@ function runPresidentialSimulation(sim) {
     }
   }
 
+  attachPresidentialRegions(provinceResults, districtResultsByProv, candidates, nationalTargets);
+
   const presResult = {
     isRunoff: false,
     candidates,
@@ -860,6 +862,8 @@ function computePresidentialRunoff(presSim) {
   const decidedRound = wonInFirstRound ? 1 : 2;
   const overallWinner = wonInFirstRound ? presSim.firstRoundWinner : r2Winner;
 
+  attachPresidentialRegions(provinceResults, districtDemos, finalists, nationalTargets);
+
   return {
     isRunoff: true,
     pairKey,
@@ -901,4 +905,63 @@ function getActivePresData() {
     return state.presSim.runoff;
   }
   return state.presSim;
+}
+
+/**
+ * Çoklu seçim bölgeli illerde (İstanbul, Ankara, İzmir, Bursa) her seçim bölgesinin
+ * CB oy oranlarını o bölgedeki ilçelerin CB sonuçlarından (oy ağırlıklı) hesaplar.
+ */
+function attachPresidentialRegions(provinceResults, districtDemos, candidates, nationalTargets) {
+  if (typeof getProvinceElectoralRegions !== 'function') return;
+  for (const prov of PROVINCES) {
+    const regConfigs = getProvinceElectoralRegions(prov.id);
+    const pRes = provinceResults[prov.id];
+    const pDist = districtDemos?.[prov.id];
+    if (!regConfigs || !pRes || !pDist) continue;
+
+    const regionList = [];
+    for (const reg of regConfigs) {
+      const sums = Object.fromEntries(candidates.map((c) => [c.id, 0]));
+      let totalV = 0;
+      for (const did of reg.districtIds) {
+        const dRes = pDist.districtResults?.[did];
+        if (!dRes) continue;
+        const v = Math.max(0, Number(dRes.district?.votes) || 0);
+        totalV += v;
+        for (const c of candidates) {
+          sums[c.id] += ((dRes.simVotes[c.id] || 0) / 100) * v;
+        }
+      }
+      const simVotes = {};
+      for (const c of candidates) {
+        simVotes[c.id] = totalV > 0 ? (sums[c.id] / totalV) * 100 : (pRes.simVotes[c.id] || 0);
+      }
+      const ranked = candidates
+        .map((c) => ({
+          id: c.id,
+          val: simVotes[c.id] || 0,
+          provVal: pRes.simVotes[c.id] || 0,
+          natVal: nationalTargets[c.id] || 0,
+          diffProv: (simVotes[c.id] || 0) - (pRes.simVotes[c.id] || 0),
+          diffNat: (simVotes[c.id] || 0) - (nationalTargets[c.id] || 0),
+        }))
+        .sort((a, b) => b.val - a.val);
+
+      regionList.push({
+        id: reg.id,
+        provId: prov.id,
+        regionNo: reg.regionNo,
+        name: reg.name,
+        shortName: reg.shortName,
+        mv: reg.mv,
+        votes: totalV || Math.round(prov.votes * (reg.mv / Math.max(1, prov.mv))),
+        districtIds: reg.districtIds,
+        simVotes,
+        ranked,
+        winnerId: ranked[0]?.id || candidates[0].id,
+      });
+    }
+    pRes.regions = regionList;
+    pRes.regionById = Object.fromEntries(regionList.map((r) => [r.id, r]));
+  }
 }

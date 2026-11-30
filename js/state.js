@@ -42,6 +42,7 @@ const state = {
   mapLevel: 'province',   // 'province' (81 İl) | 'district' (973 İlçe Türkiye Geneli)
   zoomedProvinceId: null, // Ana haritada tıklanarak yakınlaşılan il ID'si (yalnızca o ilin ilçeleri görünür)
   showProvinceDistrictPanel: true, // Seçili ilin ilçe verileri ve tablosu panelini göster
+  selectedRegionId: null,          // Çoklu bölgeli illerde seçili seçim bölgesi ID'si (örn. '34-1')
   selectedDistrictId: null,        // Seçili ilin aktif ilçe ID'si
   districtMapMode: 'winner',       // 'winner' | 'flipped' | 'party' | 'alliance'
   districtMapPartyId: 'akp',       // Tek parti ilçe görünümünde seçili parti

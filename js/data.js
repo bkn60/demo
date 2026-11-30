@@ -194,3 +194,165 @@ const PRESETS = {
   neckAndNeck: { akp: 31.5, chp: 31.5, mhp: 9.0, iyi: 6.5, dem: 8.8, yrp: 4.5, zp: 3.2, tip: 1.8, bbp: 0.9, diger: 2.3 },
   akpStrong: { akp: 39.0, chp: 24.5, mhp: 10.5, iyi: 6.5, dem: 8.5, yrp: 3.5, zp: 2.5, tip: 1.5, bbp: 1.0, diger: 2.5 },
 };
+
+
+/*************************************************************************
+ * 2B. ÇOKLU SEÇİM BÖLGELİ İLLER (2023 YSK GERÇEK SEÇİM ÇEVRELERİ · 600 MV)
+ * - İstanbul (34): 1. Bölge (35 MV), 2. Bölge (27 MV), 3. Bölge (36 MV) = 98 MV
+ * - Ankara (6):    1. Bölge (13 MV), 2. Bölge (11 MV), 3. Bölge (12 MV) = 36 MV
+ * - İzmir (35):    1. Bölge (14 MV), 2. Bölge (14 MV)                   = 28 MV
+ * - Bursa (16):    1. Bölge (10 MV), 2. Bölge (10 MV)                   = 20 MV
+ * (Diğer 77 il tek seçim çevresi = toplam 87 seçim çevresi, 600 MV)
+ *************************************************************************/
+const ELECTORAL_REGIONS = {
+  34: [
+    {
+      id: '34-1',
+      provId: 34,
+      regionNo: 1,
+      name: 'İstanbul 1. Bölge',
+      shortName: '1. Bölge',
+      mv: 35,
+      districtIds: [
+        '34-adalar', '34-ataşehir', '34-beykoz', '34-çekmeköy', '34-kadıköy',
+        '34-kartal', '34-maltepe', '34-pendik', '34-sancaktepe', '34-sultanbeyli',
+        '34-şile', '34-tuzla', '34-ümraniye', '34-üsküdar',
+      ],
+    },
+    {
+      id: '34-2',
+      provId: 34,
+      regionNo: 2,
+      name: 'İstanbul 2. Bölge',
+      shortName: '2. Bölge',
+      mv: 27,
+      districtIds: [
+        '34-bayrampaşa', '34-beşiktaş', '34-beyoğlu', '34-esenler', '34-eyüpsultan',
+        '34-fatih', '34-gaziosmanpaşa', '34-kağıthane', '34-sarıyer', '34-sultangazi',
+        '34-şişli', '34-zeytinburnu',
+      ],
+    },
+    {
+      id: '34-3',
+      provId: 34,
+      regionNo: 3,
+      name: 'İstanbul 3. Bölge',
+      shortName: '3. Bölge',
+      mv: 36,
+      districtIds: [
+        '34-arnavutköy', '34-avcılar', '34-bağcılar', '34-bahçelievler', '34-bakırköy',
+        '34-başakşehir', '34-beylikdüzü', '34-büyükçekmece', '34-çatalca', '34-esenyurt',
+        '34-güngören', '34-küçükçekmece', '34-silivri',
+      ],
+    },
+  ],
+  6: [
+    {
+      id: '06-1',
+      provId: 6,
+      regionNo: 1,
+      name: 'Ankara 1. Bölge',
+      shortName: '1. Bölge',
+      mv: 13,
+      districtIds: [
+        '06-bala', '06-çankaya', '06-elmadağ', '06-evren', '06-gölbaşı',
+        '06-haymana', '06-mamak', '06-polatlı', '06-şereflikoçhisar',
+      ],
+    },
+    {
+      id: '06-2',
+      provId: 6,
+      regionNo: 2,
+      name: 'Ankara 2. Bölge',
+      shortName: '2. Bölge',
+      mv: 11,
+      districtIds: [
+        '06-akyurt', '06-altındağ', '06-çamlıdere', '06-çubuk', '06-güdül',
+        '06-kahramankazan', '06-kalecik', '06-keçiören', '06-kızılcahamam', '06-pursaklar',
+      ],
+    },
+    {
+      id: '06-3',
+      provId: 6,
+      regionNo: 3,
+      name: 'Ankara 3. Bölge',
+      shortName: '3. Bölge',
+      mv: 12,
+      districtIds: [
+        '06-ayaş', '06-beypazarı', '06-etimesgut', '06-nallıhan', '06-sincan', '06-yenimahalle',
+      ],
+    },
+  ],
+  35: [
+    {
+      id: '35-1',
+      provId: 35,
+      regionNo: 1,
+      name: 'İzmir 1. Bölge',
+      shortName: '1. Bölge',
+      mv: 14,
+      districtIds: [
+        '35-balçova', '35-buca', '35-çeşme', '35-gaziemir', '35-güzelbahçe',
+        '35-karabağlar', '35-karaburun', '35-konak', '35-menderes', '35-narlıdere',
+        '35-seferihisar', '35-selçuk', '35-torbalı', '35-urla',
+      ],
+    },
+    {
+      id: '35-2',
+      provId: 35,
+      regionNo: 2,
+      name: 'İzmir 2. Bölge',
+      shortName: '2. Bölge',
+      mv: 14,
+      districtIds: [
+        '35-aliağa', '35-bayındır', '35-bayraklı', '35-bergama', '35-beydağ',
+        '35-bornova', '35-çiğli', '35-dikili', '35-foça', '35-karşıyaka',
+        '35-kemalpaşa', '35-kınık', '35-kiraz', '35-menemen', '35-ödemiş', '35-tire',
+      ],
+    },
+  ],
+  16: [
+    {
+      id: '16-1',
+      provId: 16,
+      regionNo: 1,
+      name: 'Bursa 1. Bölge',
+      shortName: '1. Bölge',
+      mv: 10,
+      districtIds: [
+        '16-büyükorhan', '16-karacabey', '16-mustafakemalpaşa', '16-nilüfer',
+        '16-orhaneli', '16-osmangazi',
+      ],
+    },
+    {
+      id: '16-2',
+      provId: 16,
+      regionNo: 2,
+      name: 'Bursa 2. Bölge',
+      shortName: '2. Bölge',
+      mv: 10,
+      districtIds: [
+        '16-gemlik', '16-gürsu', '16-harmancık', '16-inegöl', '16-iznik',
+        '16-keles', '16-kestel', '16-mudanya', '16-orhangazi', '16-yenişehir', '16-yıldırım',
+      ],
+    },
+  ],
+};
+
+const ELECTORAL_REGION_BY_ID = {};
+const DISTRICT_TO_ELECTORAL_REGION = {};
+
+(function buildElectoralRegionIndices() {
+  for (const provKey of Object.keys(ELECTORAL_REGIONS)) {
+    for (const reg of ELECTORAL_REGIONS[provKey]) {
+      ELECTORAL_REGION_BY_ID[reg.id] = reg;
+      for (const did of reg.districtIds) {
+        DISTRICT_TO_ELECTORAL_REGION[did] = reg;
+      }
+    }
+  }
+})();
+
+function getProvinceElectoralRegions(provId) {
+  return ELECTORAL_REGIONS[Number(provId)] || null;
+}

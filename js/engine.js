@@ -474,7 +474,9 @@ function computeMilliBakiye(provincesList, votesPctGetter, eligibleIds, entities
         allianceName: ent.type === 'alliance' ? ent.name : null,
         displayName: ent.short,
         displayColor: ent.color,
-        provId: bestProv.id,
+        unitId: bestProv.id,
+        provId: bestProv.provId ?? bestProv.id,
+        regionId: bestProv.regionId || null,
         plate: bestProv.plate,
         provName: bestProv.name,
         provMv: bestProv.mv,
@@ -801,7 +803,9 @@ function computeMilliBakiye(provincesList, votesPctGetter, eligibleIds, entities
             allianceName: ent.name,
             displayName: `${partyObj.short} (${ent.name} iç)`,
             displayColor: partyObj.color,
-            provId: bestProv.id,
+            unitId: bestProv.id,
+            provId: bestProv.provId ?? bestProv.id,
+            regionId: bestProv.regionId || null,
             plate: bestProv.plate,
             provName: bestProv.name,
             provMv: bestProv.mv,
@@ -921,7 +925,9 @@ function computeMilliBakiye(provincesList, votesPctGetter, eligibleIds, entities
           allianceId: null,
           allianceName: null,
           usedAllianceSlot: false,
-          provId: prov.id,
+          unitId: prov.id,
+          provId: prov.provId ?? prov.id,
+          regionId: prov.regionId || null,
           plate: prov.plate,
           provName: prov.name,
           provMv: prov.mv,
@@ -997,7 +1003,9 @@ function computeMilliBakiye(provincesList, votesPctGetter, eligibleIds, entities
         allianceId: isMultiAll ? ent.id : null,
         allianceName: isMultiAll ? ent.name : null,
         usedAllianceSlot: Boolean(usedAllianceSlot && isMultiAll),
-        provId: prov.id,
+        unitId: prov.id,
+        provId: prov.provId ?? prov.id,
+        regionId: prov.regionId || null,
         plate: prov.plate,
         provName: prov.name,
         provMv: prov.mv,
@@ -1055,7 +1063,7 @@ function computeMilliBakiye(provincesList, votesPctGetter, eligibleIds, entities
         (a.tier - b.tier) ||
         (Math.abs(b.allProxRaw - a.allProxRaw) > 1e-9 ? b.allProxRaw - a.allProxRaw : 0) ||
         (b.allRem - a.allRem) ||
-        (a.prov.id - b.prov.id)
+        ((a.prov.sortKey ?? Number(a.prov.id) ?? 0) - (b.prov.sortKey ?? Number(b.prov.id) ?? 0))
     );
 
     for (const task of slotTasks) {
@@ -1321,19 +1329,183 @@ function computeDHondtWithAlliances(votesObj, seatCount, eligibleIds, entities) 
   return { seats, allianceBreakdown };
 }
 
+/**
+ * 87 Seçim Çevresini oluşturur:
+ * - İstanbul (3 bölge), Ankara (3 bölge), İzmir (2 bölge) ve Bursa (2 bölge) için
+ *   her bölgenin oyu, kapsadığı ilçelerin sonuçlarından (geçerli oy ağırlıklı) hesaplanır.
+ * - Diğer 77 il tek seçim çevresi olarak eklenir. Toplam 87 seçim çevresi, 600 MV.
+ */
+function aggregateDistrictsToRegionVotes(districtsMap, districtIds, useBase = false, fallbackVotesObj = null, fallbackTotalVotes = 0) {
+  const sums = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
+  let totalVotes = 0;
+  let foundCount = 0;
+
+  if (districtsMap && Array.isArray(districtIds)) {
+    for (const did of districtIds) {
+      const entry = districtsMap[did];
+      if (!entry) continue;
+      const dist = entry.district || entry;
+      const pctObj = useBase ? dist.base : entry.simVotes;
+      if (!pctObj) continue;
+      const v = Math.max(0, Number(dist.votes) || 0);
+      totalVotes += v;
+      foundCount += 1;
+      for (const p of PARTIES) {
+        sums[p.id] += ((pctObj[p.id] || 0) / 100) * v;
+      }
+    }
+  }
+
+  if (foundCount === 0 || totalVotes <= 1e-9) {
+    return {
+      votes: Math.max(1, Math.round(fallbackTotalVotes || 0)),
+      pctObj: fallbackVotesObj ? { ...fallbackVotesObj } : Object.fromEntries(PARTIES.map((p) => [p.id, 0])),
+    };
+  }
+
+  const pctObj = {};
+  for (const p of PARTIES) {
+    pctObj[p.id] = (sums[p.id] / totalVotes) * 100;
+  }
+  return { votes: totalVotes, pctObj };
+}
+
+function buildElectoralConstituencies(provinceResults, districtDemos, useBase = false) {
+  const allDistData = getProvinceDistrictsDataMap();
+  const units = [];
+
+  for (const prov of PROVINCES) {
+    const regConfigs = typeof getProvinceElectoralRegions === 'function' ? getProvinceElectoralRegions(prov.id) : null;
+    const provRes = provinceResults ? provinceResults[prov.id] : null;
+    const provPct = useBase ? prov.base : (provRes ? provRes.simVotes : prov.base);
+
+    if (regConfigs && regConfigs.length > 1) {
+      const dSim = districtDemos ? districtDemos[prov.id] : null;
+      let distLookup = null;
+      if (!useBase && dSim && dSim.districtResults) {
+        distLookup = dSim.districtResults;
+      } else if (allDistData && allDistData[prov.id] && Array.isArray(allDistData[prov.id].districts)) {
+        distLookup = Object.fromEntries(allDistData[prov.id].districts.map((d) => [d.id, { district: d, simVotes: d.base }]));
+      }
+
+      for (const reg of regConfigs) {
+        const fallbackVotes = prov.votes * (reg.mv / Math.max(1, prov.mv));
+        const aggSim = aggregateDistrictsToRegionVotes(
+          distLookup,
+          reg.districtIds,
+          useBase,
+          provPct,
+          fallbackVotes
+        );
+        const baseLookup = allDistData && allDistData[prov.id]
+          ? Object.fromEntries(allDistData[prov.id].districts.map((d) => [d.id, { district: d, simVotes: d.base }]))
+          : distLookup;
+        const aggBase = aggregateDistrictsToRegionVotes(
+          baseLookup,
+          reg.districtIds,
+          true,
+          prov.base,
+          fallbackVotes
+        );
+
+        units.push({
+          id: reg.id,
+          sortKey: prov.id * 10 + reg.regionNo,
+          provId: prov.id,
+          regionId: reg.id,
+          regionNo: reg.regionNo,
+          plate: prov.plate,
+          name: reg.name,
+          shortName: reg.shortName,
+          mv: reg.mv,
+          votes: aggSim.votes,
+          districtIds: reg.districtIds,
+          simVotes: aggSim.pctObj,
+          baseVotes: aggBase.pctObj,
+          isMultiRegionUnit: true,
+        });
+      }
+    } else {
+      units.push({
+        id: String(prov.id),
+        sortKey: prov.id * 10,
+        provId: prov.id,
+        regionId: null,
+        regionNo: 0,
+        plate: prov.plate,
+        name: prov.name,
+        shortName: prov.name,
+        mv: prov.mv,
+        votes: prov.votes,
+        districtIds: null,
+        simVotes: provPct,
+        baseVotes: prov.base,
+        isMultiRegionUnit: false,
+      });
+    }
+  }
+
+  return units;
+}
+
+function aggregateAllianceBreakdowns(regionBreakdowns) {
+  const byId = {};
+  for (const list of regionBreakdowns) {
+    for (const ab of list || []) {
+      if (!byId[ab.id]) {
+        byId[ab.id] = {
+          id: ab.id,
+          name: ab.name,
+          color: ab.color,
+          votePct: 0,
+          _weightedVotes: 0,
+          _totalVotes: 0,
+          totalSeats: 0,
+          stage1Seats: 0,
+          stage3Seats: 0,
+          macroDirectSeats: 0,
+          macroOpenSlots: 0,
+          deductedSeats: 0,
+          remVote: 0,
+          quotaProximity: null,
+          memberSeats: Object.fromEntries((ab.members || []).map((m) => [m, 0])),
+          memberDirectSeats: Object.fromEntries((ab.members || []).map((m) => [m, 0])),
+          memberMBSeats: Object.fromEntries((ab.members || []).map((m) => [m, 0])),
+          members: ab.members || [],
+        };
+      }
+      const acc = byId[ab.id];
+      acc.totalSeats += ab.totalSeats || 0;
+      acc.stage1Seats += ab.stage1Seats || 0;
+      acc.stage3Seats += ab.stage3Seats || 0;
+      acc.macroDirectSeats += ab.macroDirectSeats || 0;
+      acc.macroOpenSlots += ab.macroOpenSlots || 0;
+      acc.deductedSeats += ab.deductedSeats || 0;
+      acc.remVote += ab.remVote || 0;
+      for (const m of acc.members) {
+        acc.memberSeats[m] = (acc.memberSeats[m] || 0) + (ab.memberSeats?.[m] || 0);
+        acc.memberDirectSeats[m] = (acc.memberDirectSeats[m] || 0) + (ab.memberDirectSeats?.[m] ?? ab.memberSeats?.[m] ?? 0);
+        acc.memberMBSeats[m] = (acc.memberMBSeats[m] || 0) + (ab.memberMBSeats?.[m] || 0);
+      }
+    }
+  }
+  return Object.values(byId);
+}
+
 function computeBaselineSeats(thresholdEnabled, seatSystem = 'dhondt', alliances = [], allianceMode = 'allianceSeats') {
   const baseNational = Object.fromEntries(PARTIES.map((p) => [p.id, p.base]));
   const entityCtx = buildElectionEntities(baseNational, thresholdEnabled, alliances, allianceMode);
   const eligible = entityCtx.eligibleIds;
   const entities = entityCtx.entities;
+  const constituencies = buildElectoralConstituencies(null, null, true);
 
   if (seatSystem === 'milliBakiye') {
-    return computeMilliBakiye(PROVINCES, (prov) => prov.base, eligible, entities).seatsTotal;
+    return computeMilliBakiye(constituencies, (unit) => unit.baseVotes, eligible, entities).seatsTotal;
   }
 
   const totals = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
-  for (const prov of PROVINCES) {
-    const { seats: s } = computeDHondtWithAlliances(prov.base, prov.mv, eligible, entities);
+  for (const unit of constituencies) {
+    const { seats: s } = computeDHondtWithAlliances(unit.baseVotes, unit.mv, eligible, entities);
     for (const pid of Object.keys(s)) totals[pid] += s[pid];
   }
   return totals;
@@ -2455,121 +2627,9 @@ function runSimulation() {
     weightedNational[p.id] = totalWeightedSum > 0 ? (weightedVoteSums[p.id] / totalWeightedSum) * 100 : 0;
   }
 
-  // 5. İttifak Birimleri ve Baraj Hesabı (Gruplardan bağımsızdır — sadece seçim sistemini belirler)
-  const entityCtx = buildElectionEntities(
-    weightedNational,
-    state.thresholdEnabled,
-    state.alliances,
-    state.allianceMode
-  );
-  const activePool = entityCtx.eligibleIds;
-  const entities = entityCtx.entities;
-
-  let seatsTotal = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
-  let nationalTargetSeats = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
-  let stage1RawSeatsByParty = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
-  let stage1SeatsByParty = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
-  let deductedSeatsByParty = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
-  let deductedTotalSeats = 0;
-  let nationalRemainderSeats = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
-  let overhangByParty = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
-  let overhangCutByParty = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
-  let totalOverhang = 0;
-  let stage1TotalSeats = 600;
-  let nationalRemainderPool = 0;
-  let nationalQuota = 0;
-  let mbAllAssignments = [];
-  let mbDeductions = [];
-  let mbAvgProximityPct = 0;
-  let mbAvgPartyProximityPct = 0;
-
-  if (state.seatSystem === 'milliBakiye') {
-    const mb = computeMilliBakiye(
-      PROVINCES,
-      (prov) => provinceResults[prov.id].simVotes,
-      activePool,
-      entities
-    );
-    seatsTotal = mb.seatsTotal;
-    nationalTargetSeats = mb.nationalTargetSeats;
-    stage1RawSeatsByParty = mb.stage1RawSeatsByParty;
-    stage1SeatsByParty = mb.stage1SeatsByParty;
-    deductedSeatsByParty = mb.deductedSeatsByParty;
-    deductedTotalSeats = mb.deductedTotalSeats;
-    nationalRemainderSeats = mb.nationalRemainderSeats;
-    overhangByParty = mb.overhangByParty;
-    overhangCutByParty = mb.overhangCutByParty;
-    totalOverhang = mb.totalOverhang;
-    stage1TotalSeats = mb.stage1TotalSeats;
-    nationalRemainderPool = mb.nationalRemainderPool;
-    nationalQuota = mb.nationalQuota;
-    mbAllAssignments = mb.allAssignments;
-    mbDeductions = mb.mbDeductions;
-    mbAvgProximityPct = mb.avgProximityPct;
-    mbAvgPartyProximityPct = mb.avgPartyProximityPct;
-
-    for (const prov of PROVINCES) {
-      const res = provinceResults[prov.id];
-      const pInfo = mb.byProvince[prov.id];
-      res.seats = pInfo.seats;
-      res.stage1RawSeats = pInfo.stage1RawSeats;
-      res.stage1Seats = pInfo.stage1Seats;
-      res.deductedSeats = pInfo.deductedSeats;
-      res.stage3Seats = pInfo.stage3Seats;
-      res.lockedPartyId = pInfo.lockedPartyId;
-      res.gotFirstPlaceGuarantee = pInfo.gotFirstPlaceGuarantee;
-      res.stage1SeatsCount = pInfo.assignedCount;
-      res.openSeats = pInfo.openSeats;
-      res.provQuota = pInfo.quota;
-      res.mbAbsVotes = pInfo.absVotes;
-      res.mbRemainderVotes = pInfo.remainderVotes;
-      res.mbQuotaProximity = pInfo.quotaProximity;
-      res.mbAssignments = pInfo.mbAssignments;
-      res.mbDeductionRecords = pInfo.mbDeductionRecords;
-      res.allianceBreakdown = pInfo.allianceBreakdown || [];
-    }
-  } else {
-    for (const prov of PROVINCES) {
-      const res = provinceResults[prov.id];
-      const { seats: provSeats, allianceBreakdown } = computeDHondtWithAlliances(
-        res.simVotes,
-        prov.mv,
-        activePool,
-        entities
-      );
-      res.seats = provSeats;
-      res.stage1RawSeats = { ...provSeats };
-      res.stage1Seats = { ...provSeats };
-      res.deductedSeats = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
-      res.stage3Seats = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
-      res.stage1SeatsCount = prov.mv;
-      res.openSeats = 0;
-      res.provQuota = 0;
-      res.allianceBreakdown = allianceBreakdown;
-      for (const pid of Object.keys(provSeats)) {
-        seatsTotal[pid] += provSeats[pid];
-        stage1RawSeatsByParty[pid] += provSeats[pid];
-        stage1SeatsByParty[pid] += provSeats[pid];
-      }
-    }
-  }
-
-  // Aktif ittifakların toplam ulusal oy ve sandalye özetleri
-  const allianceStats = entityCtx.validAlliances.map((all) => {
-    const totalSeats = all.members.reduce((acc, m) => acc + (seatsTotal[m] || 0), 0);
-    return {
-      ...all,
-      totalSeats,
-    };
-  });
-
-  // Aktif oy dağıtım gruplarının ulusal özetleri
-  const voteGroupStats = voteGroupCtx.customGroups.map((g) => ({
-    ...g,
-    simTotalPct: g.members.reduce((acc, m) => acc + (weightedNational[m] || 0), 0),
-  }));
-
-  // 6. Tüm Türkiye İlçe Simülasyonu (81 İl · 973 İlçe · İl sonucuna IPF ile uyumlu)
+  // 5. Tüm Türkiye İlçe Simülasyonu (81 İl · 973 İlçe · İl sonucuna IPF ile uyumlu)
+  //    (İstanbul, Ankara, İzmir ve Bursa seçim bölgelerinin oyları ilçelerden hesaplandığı için
+  //     vekil dağıtımından ÖNCE çalıştırılır.)
   const districtDemos = {};
   const nationalDistWinners = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
   let totalDistrictsCount = 0;
@@ -2613,11 +2673,262 @@ function runSimulation() {
     placeholderProvinces: placeholderProvincesCount,
   };
 
+  // 6. 87 Seçim Çevresi (İstanbul 3, Ankara 3, İzmir 2, Bursa 2 + 77 İl), Baraj ve Vekil Hesabı
+  const constituencies = buildElectoralConstituencies(provinceResults, districtDemos, false);
+
+  const entityCtx = buildElectionEntities(
+    weightedNational,
+    state.thresholdEnabled,
+    state.alliances,
+    state.allianceMode
+  );
+  const activePool = entityCtx.eligibleIds;
+  const entities = entityCtx.entities;
+
+  let seatsTotal = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
+  let nationalTargetSeats = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
+  let stage1RawSeatsByParty = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
+  let stage1SeatsByParty = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
+  let deductedSeatsByParty = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
+  let deductedTotalSeats = 0;
+  let nationalRemainderSeats = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
+  let overhangByParty = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
+  let overhangCutByParty = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
+  let totalOverhang = 0;
+  let stage1TotalSeats = 600;
+  let nationalRemainderPool = 0;
+  let nationalQuota = 0;
+  let mbAllAssignments = [];
+  let mbDeductions = [];
+  let mbAvgProximityPct = 0;
+  let mbAvgPartyProximityPct = 0;
+
+  const unitOutputs = {};
+
+  if (state.seatSystem === 'milliBakiye') {
+    const mb = computeMilliBakiye(
+      constituencies,
+      (unit) => unit.simVotes,
+      activePool,
+      entities
+    );
+    seatsTotal = mb.seatsTotal;
+    nationalTargetSeats = mb.nationalTargetSeats;
+    stage1RawSeatsByParty = mb.stage1RawSeatsByParty;
+    stage1SeatsByParty = mb.stage1SeatsByParty;
+    deductedSeatsByParty = mb.deductedSeatsByParty;
+    deductedTotalSeats = mb.deductedTotalSeats;
+    nationalRemainderSeats = mb.nationalRemainderSeats;
+    overhangByParty = mb.overhangByParty;
+    overhangCutByParty = mb.overhangCutByParty;
+    totalOverhang = mb.totalOverhang;
+    stage1TotalSeats = mb.stage1TotalSeats;
+    nationalRemainderPool = mb.nationalRemainderPool;
+    nationalQuota = mb.nationalQuota;
+    mbAllAssignments = mb.allAssignments;
+    mbDeductions = mb.mbDeductions;
+    mbAvgProximityPct = mb.avgProximityPct;
+    mbAvgPartyProximityPct = mb.avgPartyProximityPct;
+
+    for (const unit of constituencies) {
+      unitOutputs[unit.id] = mb.byProvince[unit.id];
+    }
+  } else {
+    for (const unit of constituencies) {
+      const { seats: unitSeats, allianceBreakdown } = computeDHondtWithAlliances(
+        unit.simVotes,
+        unit.mv,
+        activePool,
+        entities
+      );
+      unitOutputs[unit.id] = {
+        seats: unitSeats,
+        stage1RawSeats: { ...unitSeats },
+        stage1Seats: { ...unitSeats },
+        deductedSeats: Object.fromEntries(PARTIES.map((p) => [p.id, 0])),
+        stage3Seats: Object.fromEntries(PARTIES.map((p) => [p.id, 0])),
+        lockedPartyId: null,
+        gotFirstPlaceGuarantee: false,
+        assignedCount: unit.mv,
+        openSeats: 0,
+        quota: 0,
+        absVotes: null,
+        remainderVotes: null,
+        quotaProximity: null,
+        mbAssignments: [],
+        mbDeductionRecords: [],
+        allianceBreakdown: allianceBreakdown || [],
+      };
+      for (const pid of Object.keys(unitSeats)) {
+        seatsTotal[pid] += unitSeats[pid];
+        stage1RawSeatsByParty[pid] += unitSeats[pid];
+        stage1SeatsByParty[pid] += unitSeats[pid];
+      }
+    }
+  }
+
+  // Seçim çevresi sonuçlarını 81 ile yerleştir (çoklu bölgeli 4 ilde bölgeleri topla + res.regions doldur)
+  const unitsByProvId = {};
+  for (const unit of constituencies) {
+    if (!unitsByProvId[unit.provId]) unitsByProvId[unit.provId] = [];
+    unitsByProvId[unit.provId].push(unit);
+  }
+
+  const regionsById = {};
+
+  for (const prov of PROVINCES) {
+    const res = provinceResults[prov.id];
+    const pUnits = unitsByProvId[prov.id] || [];
+
+    if (pUnits.length === 1 && !pUnits[0].isMultiRegionUnit) {
+      const uOut = unitOutputs[pUnits[0].id];
+      res.regions = null;
+      res.regionById = null;
+      res.seats = uOut.seats;
+      res.stage1RawSeats = uOut.stage1RawSeats;
+      res.stage1Seats = uOut.stage1Seats;
+      res.deductedSeats = uOut.deductedSeats;
+      res.stage3Seats = uOut.stage3Seats;
+      res.lockedPartyId = uOut.lockedPartyId;
+      res.gotFirstPlaceGuarantee = uOut.gotFirstPlaceGuarantee;
+      res.stage1SeatsCount = uOut.assignedCount;
+      res.openSeats = uOut.openSeats;
+      res.provQuota = uOut.quota;
+      res.mbAbsVotes = uOut.absVotes;
+      res.mbRemainderVotes = uOut.remainderVotes;
+      res.mbQuotaProximity = uOut.quotaProximity;
+      res.mbAssignments = uOut.mbAssignments;
+      res.mbDeductionRecords = uOut.mbDeductionRecords;
+      res.allianceBreakdown = uOut.allianceBreakdown || [];
+    } else {
+      // Çoklu seçim bölgeli il (İstanbul, Ankara, İzmir, Bursa)
+      const aggSeats = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
+      const aggS1Raw = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
+      const aggS1 = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
+      const aggDed = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
+      const aggS3 = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
+      let aggS1Count = 0;
+      let aggOpen = 0;
+      const aggMbAssign = [];
+      const aggMbDed = [];
+      const regBreakdowns = [];
+      const regionList = [];
+
+      for (const unit of pUnits) {
+        const uOut = unitOutputs[unit.id];
+        const regRanked = PARTIES.map((p) => ({
+          id: p.id,
+          val: unit.simVotes[p.id] || 0,
+          base: unit.baseVotes[p.id] || 0,
+          diff: (unit.simVotes[p.id] || 0) - (unit.baseVotes[p.id] || 0),
+        })).sort((a, b) => b.val - a.val);
+
+        const regBaseRanked = PARTIES.map((p) => ({
+          id: p.id,
+          val: unit.baseVotes[p.id] || 0,
+        })).sort((a, b) => b.val - a.val);
+
+        const regWinnerId = regRanked[0].id;
+        const regBaseWinnerId = regBaseRanked[0].id;
+
+        const regObj = {
+          id: unit.regionId,
+          provId: prov.id,
+          regionNo: unit.regionNo,
+          name: unit.name,
+          shortName: unit.shortName,
+          mv: unit.mv,
+          votes: unit.votes,
+          districtIds: unit.districtIds,
+          simVotes: unit.simVotes,
+          baseVotes: unit.baseVotes,
+          ranked: regRanked,
+          winnerId: regWinnerId,
+          baseWinnerId: regBaseWinnerId,
+          flipped: regWinnerId !== regBaseWinnerId,
+          seats: uOut.seats,
+          stage1RawSeats: uOut.stage1RawSeats,
+          stage1Seats: uOut.stage1Seats,
+          deductedSeats: uOut.deductedSeats,
+          stage3Seats: uOut.stage3Seats,
+          lockedPartyId: uOut.lockedPartyId,
+          gotFirstPlaceGuarantee: uOut.gotFirstPlaceGuarantee,
+          stage1SeatsCount: uOut.assignedCount,
+          openSeats: uOut.openSeats,
+          provQuota: uOut.quota,
+          mbAbsVotes: uOut.absVotes,
+          mbRemainderVotes: uOut.remainderVotes,
+          mbQuotaProximity: uOut.quotaProximity,
+          mbAssignments: uOut.mbAssignments || [],
+          mbDeductionRecords: uOut.mbDeductionRecords || [],
+          allianceBreakdown: uOut.allianceBreakdown || [],
+        };
+
+        regionList.push(regObj);
+        regionsById[regObj.id] = regObj;
+
+        for (const p of PARTIES) {
+          aggSeats[p.id] += uOut.seats[p.id] || 0;
+          aggS1Raw[p.id] += uOut.stage1RawSeats[p.id] || 0;
+          aggS1[p.id] += uOut.stage1Seats[p.id] || 0;
+          aggDed[p.id] += uOut.deductedSeats[p.id] || 0;
+          aggS3[p.id] += uOut.stage3Seats[p.id] || 0;
+        }
+        aggS1Count += uOut.assignedCount || 0;
+        aggOpen += uOut.openSeats || 0;
+        if (uOut.mbAssignments) aggMbAssign.push(...uOut.mbAssignments);
+        if (uOut.mbDeductionRecords) aggMbDed.push(...uOut.mbDeductionRecords);
+        regBreakdowns.push(uOut.allianceBreakdown || []);
+      }
+
+      const combinedAlliance = aggregateAllianceBreakdowns(regBreakdowns);
+      for (const ab of combinedAlliance) {
+        ab.votePct = ab.members.reduce((acc, m) => acc + (res.simVotes[m] || 0), 0);
+      }
+
+      res.regions = regionList;
+      res.regionById = Object.fromEntries(regionList.map((r) => [r.id, r]));
+      res.seats = aggSeats;
+      res.stage1RawSeats = aggS1Raw;
+      res.stage1Seats = aggS1;
+      res.deductedSeats = aggDed;
+      res.stage3Seats = aggS3;
+      res.lockedPartyId = null;
+      res.gotFirstPlaceGuarantee = regionList.some((r) => r.gotFirstPlaceGuarantee);
+      res.stage1SeatsCount = aggS1Count;
+      res.openSeats = aggOpen;
+      res.provQuota = 0;
+      res.mbAbsVotes = null;
+      res.mbRemainderVotes = null;
+      res.mbQuotaProximity = null;
+      res.mbAssignments = aggMbAssign;
+      res.mbDeductionRecords = aggMbDed;
+      res.allianceBreakdown = combinedAlliance;
+    }
+  }
+
+  // Aktif ittifakların toplam ulusal oy ve sandalye özetleri
+  const allianceStats = entityCtx.validAlliances.map((all) => {
+    const totalSeats = all.members.reduce((acc, m) => acc + (seatsTotal[m] || 0), 0);
+    return {
+      ...all,
+      totalSeats,
+    };
+  });
+
+  // Aktif oy dağıtım gruplarının ulusal özetleri
+  const voteGroupStats = voteGroupCtx.customGroups.map((g) => ({
+    ...g,
+    simTotalPct: g.members.reduce((acc, m) => acc + (weightedNational[m] || 0), 0),
+  }));
+
   const elapsedMs = performance.now() - t0;
 
   return {
     districtDemos,
     districtSummary,
+    constituenciesCount: constituencies.length,
+    regionsById,
     swingSoftPct,
     swingSharpPct,
     totalTarget,

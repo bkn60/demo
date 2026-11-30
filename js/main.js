@@ -21,16 +21,25 @@ function showToast(msg) {
   toastTimer = setTimeout(() => el.classList.add('hidden'), 3000);
 }
 
-function selectProvince(provId, preferredDistrictId = null, zoomOnMainMap = false) {
+function selectProvince(provId, preferredDistrictId = null, zoomOnMainMap = false, preferredRegionId = null) {
   const pid = Number(provId);
   if (!PROVINCE_MAP[pid]) return;
+  const prevZoomed = state.zoomedProvinceId;
   state.selectedProvinceId = pid;
 
   const distSim = state.sim?.districtDemos?.[pid];
+  // İl tıklandığında otomatik ilçe seçilmez; ancak özellikle bir ilçe ID'si verildiyse seçilir
   if (preferredDistrictId && distSim?.districtResults?.[preferredDistrictId]) {
     state.selectedDistrictId = preferredDistrictId;
-  } else if (!state.selectedDistrictId || !distSim?.districtResults?.[state.selectedDistrictId]) {
-    state.selectedDistrictId = distSim?.defaultDistrictId || distSim?.districts?.[0]?.id || null;
+  } else {
+    state.selectedDistrictId = null;
+  }
+
+  const provRegions = state.sim?.provinceResults?.[pid]?.regionById || null;
+  if (preferredRegionId && provRegions?.[preferredRegionId]) {
+    state.selectedRegionId = preferredRegionId;
+  } else {
+    state.selectedRegionId = null;
   }
 
   if (zoomOnMainMap) {
@@ -42,24 +51,68 @@ function selectProvince(provId, preferredDistrictId = null, zoomOnMainMap = fals
 
   renderSummaryCards();
   updateMapVisuals();
-  if (state.zoomedProvinceId === pid && state.mapLevel === 'province') {
+  if (state.zoomedProvinceId === pid && state.mapLevel === 'province' && (zoomOnMainMap || prevZoomed !== pid)) {
     zoomMainMapToProvince(pid);
   }
   try {
     renderDistrictDemoPanel();
   } catch (err) {
-    console.error('İlçe paneli hatası:', err);
-    showToast('İlçe paneli çizilirken hata: ' + (err?.message || err));
+    console.error('İlçe tablosu hatası:', err);
+    showToast('İlçe tablosu çizilirken hata: ' + (err?.message || err));
   }
   renderProvinceDetail();
   renderMilliBakiyeInspector();
   renderTableBody();
 }
 
+function selectElectoralRegion(regionId) {
+  if (!regionId) {
+    // İl Geneli seçildi
+    state.selectedRegionId = null;
+    state.selectedDistrictId = null;
+    renderSummaryCards();
+    updateMapVisuals();
+    renderDistrictDemoPanel();
+    renderProvinceDetail();
+    return;
+  }
+
+  const regCfg = typeof ELECTORAL_REGION_BY_ID !== 'undefined' ? ELECTORAL_REGION_BY_ID[regionId] : null;
+  if (!regCfg) return;
+
+  const pid = Number(regCfg.provId);
+  const needZoom = state.mapLevel === 'province' && state.zoomedProvinceId !== pid;
+  state.selectedProvinceId = pid;
+  state.selectedRegionId = regionId;
+  state.selectedDistrictId = null;
+  if (state.mapLevel === 'province') {
+    state.zoomedProvinceId = pid;
+  }
+
+  renderSummaryCards();
+  updateMapVisuals();
+  if (needZoom) {
+    zoomMainMapToProvince(pid);
+  }
+  renderDistrictDemoPanel();
+  renderProvinceDetail();
+  renderMilliBakiyeInspector();
+  renderTableBody();
+}
+
+function clearDistrictAndRegionSelection() {
+  state.selectedDistrictId = null;
+  state.selectedRegionId = null;
+  renderSummaryCards();
+  updateMapVisuals();
+  renderDistrictDemoPanel();
+  renderProvinceDetail();
+}
+
 function selectProvinceAndDistrict(provId, distId) {
   const pid = Number(provId);
   if (!PROVINCE_MAP[pid]) return;
-  selectProvince(pid, distId, true);
+  selectProvince(pid, distId, true, null);
   const distName = state.sim?.districtDemos?.[pid]?.districtResults?.[distId]?.district?.name;
   const provName = PROVINCE_MAP[pid].name;
   if (distName) {
@@ -68,10 +121,10 @@ function selectProvinceAndDistrict(provId, distId) {
 }
 
 function selectDistrict(distId) {
+  if (!distId) return;
   state.selectedDistrictId = distId;
-  if (state.mapLevel === 'district' || state.zoomedProvinceId) {
-    updateMapVisuals();
-  }
+  updateMapVisuals();
+  renderProvinceDetail();
   renderDistrictDemoPanel();
 }
 
@@ -1042,7 +1095,22 @@ function bindAllEvents() {
   if (distLblToggle) {
     distLblToggle.addEventListener('change', (e) => {
       state.showDistrictLabels = e.target.checked;
-      renderDistrictDemoPanel();
+      updateMapVisuals();
+    });
+  }
+
+  // Harita yan paneli: İl Geneli'ne dön ve çoklu seçim bölgesi butonları
+  const sideBackBtn = document.getElementById('sidePanelBackToProvinceBtn');
+  if (sideBackBtn) {
+    sideBackBtn.addEventListener('click', clearDistrictAndRegionSelection);
+  }
+  const sideRegBtns = document.getElementById('sidePanelRegionButtons');
+  if (sideRegBtns) {
+    sideRegBtns.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-select-region]');
+      if (!btn) return;
+      const rid = btn.getAttribute('data-select-region') || null;
+      selectElectoralRegion(rid);
     });
   }
 

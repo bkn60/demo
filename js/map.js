@@ -477,11 +477,15 @@ function zoomMainMap(factor) {
 }
 
 function resetMainMapZoom(clearFocusedProvince = true) {
-  if (clearFocusedProvince && state.zoomedProvinceId !== null) {
+  if (clearFocusedProvince && (state.zoomedProvinceId !== null || state.selectedRegionId !== null || state.selectedDistrictId !== null)) {
     state.zoomedProvinceId = null;
+    state.selectedRegionId = null;
+    state.selectedDistrictId = null;
     mapRuntime.focusedProvId = null;
     if (typeof renderSummaryCards === 'function') renderSummaryCards();
     updateMapVisuals();
+    if (typeof renderProvinceDetail === 'function') renderProvinceDetail();
+    if (typeof renderDistrictDemoPanel === 'function') renderDistrictDemoPanel();
   }
   if (!mapRuntime.svg || !mapRuntime.zoomBehavior) return;
   mapRuntime.svg.transition().duration(280).call(mapRuntime.zoomBehavior.transform, d3.zoomIdentity);
@@ -664,7 +668,16 @@ function updateMapVisuals() {
   const zoomedPid = !isDistrictLevel && state.zoomedProvinceId ? Number(state.zoomedProvinceId) : null;
   const badge = document.getElementById('mapStatusBadge');
 
-  // Helper: Tek bir yakınlaşılmış ilin ilçelerini ana harita üzerinde renklendir ve etiketle
+  const activeRegionObj =
+    state.selectedRegionId && typeof ELECTORAL_REGION_BY_ID !== 'undefined'
+      ? ELECTORAL_REGION_BY_ID[state.selectedRegionId] || null
+      : null;
+  const activeRegionDistSet =
+    activeRegionObj && Number(activeRegionObj.provId) === Number(zoomedPid || state.selectedProvinceId)
+      ? new Set(activeRegionObj.districtIds || [])
+      : null;
+
+  // Helper: Tek bir yakınlaşılmış ilin ilçelerini ana harita üzerinde renklendir, bölge vurgula ve etiketle
   const renderFocusedProvinceOverlay = (cfg, fillFn, opacityFn) => {
     if (!cfg) {
       mapRuntime.focusedDistrictsG.style('display', 'none');
@@ -675,7 +688,12 @@ function updateMapVisuals() {
     const vbParts = (cfg.viewBox || '0 0 180 120').split(/\s+/).map(Number);
     const vbScale = Math.max(vbParts[2] || 180, vbParts[3] || 120);
     const baseStroke = Math.max(0.28, Math.min(0.95, vbScale * 0.0042));
-    const selStroke = Math.max(0.75, Math.min(2.1, vbScale * 0.009));
+    const regStroke = Math.max(0.65, Math.min(1.65, vbScale * 0.0072));
+    const selStroke = Math.max(0.85, Math.min(2.3, vbScale * 0.01));
+    const regionHighlightSet =
+      activeRegionObj && Number(activeRegionObj.provId) === Number(cfg.provId)
+        ? new Set(activeRegionObj.districtIds || [])
+        : null;
 
     mapRuntime.focusedDistrictsG.style('display', null);
     mapRuntime.focusedDistrictsG
@@ -684,25 +702,53 @@ function updateMapVisuals() {
         return fillFn(this.getAttribute('data-dist-id'));
       })
       .attr('fill-opacity', function () {
-        return opacityFn(this.getAttribute('data-dist-id'));
+        const did = this.getAttribute('data-dist-id');
+        const baseOp = opacityFn(did);
+        if (regionHighlightSet) {
+          return regionHighlightSet.has(did) ? Math.max(0.92, baseOp) : 0.2;
+        }
+        return baseOp;
       })
       .attr('stroke', function () {
         const did = this.getAttribute('data-dist-id');
-        return did === state.selectedDistrictId ? '#0f172a' : '#ffffff';
+        if (did === state.selectedDistrictId) return '#0f172a';
+        if (regionHighlightSet) {
+          return regionHighlightSet.has(did) ? '#0f172a' : 'rgba(255,255,255,0.65)';
+        }
+        return '#ffffff';
       })
       .attr('stroke-width', function () {
         const did = this.getAttribute('data-dist-id');
-        return did === state.selectedDistrictId ? selStroke : baseStroke;
+        if (did === state.selectedDistrictId) return selStroke;
+        if (regionHighlightSet && regionHighlightSet.has(did)) return regStroke;
+        return baseStroke;
       });
 
-    mapRuntime.focusedDistrictsG
-      .selectAll('path.focused-district-path')
-      .filter(function () {
-        return this.getAttribute('data-dist-id') === state.selectedDistrictId;
-      })
-      .raise();
+    if (regionHighlightSet) {
+      mapRuntime.focusedDistrictsG
+        .selectAll('path.focused-district-path')
+        .filter(function () {
+          return regionHighlightSet.has(this.getAttribute('data-dist-id'));
+        })
+        .raise();
+    }
 
-    // Yakınlaşılan ilin ilçe isimleri (haritada okunaklı küçük ölçekli etiketler)
+    if (state.selectedDistrictId) {
+      mapRuntime.focusedDistrictsG
+        .selectAll('path.focused-district-path')
+        .filter(function () {
+          return this.getAttribute('data-dist-id') === state.selectedDistrictId;
+        })
+        .raise();
+    }
+
+    // Yakınlaşılan ilin ilçe isimleri (İlçe Adları seçeneğine göre göster/gizle)
+    if (!state.showDistrictLabels) {
+      mapRuntime.focusedDistrictLabelsG.style('display', 'none');
+      mapRuntime.focusedDistrictLabelsG.selectAll('*').remove();
+      return;
+    }
+
     mapRuntime.focusedDistrictLabelsG.style('display', null);
     const count = cfg.districts.length || 1;
     const densityFactor = count >= 28 ? 0.015 : count >= 18 ? 0.019 : 0.024;
@@ -719,7 +765,9 @@ function updateMapVisuals() {
       .attr('font-size', `${fontSize.toFixed(2)}px`)
       .attr('font-weight', '800')
       .attr('fill', '#0f172a')
+      .attr('fill-opacity', (d) => (regionHighlightSet && !regionHighlightSet.has(d.id) ? 0.3 : 1))
       .attr('stroke', '#ffffff')
+      .attr('stroke-opacity', (d) => (regionHighlightSet && !regionHighlightSet.has(d.id) ? 0.3 : 1))
       .attr('stroke-width', haloWidth.toFixed(2))
       .attr('paint-order', 'stroke')
       .text((d) => d.name);
@@ -767,11 +815,15 @@ function updateMapVisuals() {
         })
         .attr('stroke', function () {
           const did = this.getAttribute('data-dist-id');
-          return did === state.selectedDistrictId ? '#0f172a' : 'rgba(255,255,255,0.85)';
+          if (did === state.selectedDistrictId) return '#0f172a';
+          if (activeRegionDistSet && activeRegionDistSet.has(did)) return '#0f172a';
+          return 'rgba(255,255,255,0.85)';
         })
         .attr('stroke-width', function () {
           const did = this.getAttribute('data-dist-id');
-          return did === state.selectedDistrictId ? 1.6 : 0.45;
+          if (did === state.selectedDistrictId) return 1.6;
+          if (activeRegionDistSet && activeRegionDistSet.has(did)) return 1.15;
+          return 0.45;
         });
 
       mapRuntime.nationalBordersG
@@ -1609,14 +1661,14 @@ function showDistrictTooltip(event, provId, distId, isNational = false) {
       <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-700/80">
         <div class="min-w-0">
           <div class="font-extrabold text-sm text-white truncate">${escapeHtml(dist.name)}</div>
-          <div class="text-[10px] text-slate-400">${provObj ? `${provObj.plate} ${provObj.name}` : ''} · ~${dist.votes.toLocaleString('tr-TR')} oy</div>
+          <div class="text-[10px] text-slate-400">${provObj ? `${provObj.plate} ${provObj.name}` : ''}${typeof DISTRICT_TO_ELECTORAL_REGION !== 'undefined' && DISTRICT_TO_ELECTORAL_REGION[dist.id] ? ` · ${DISTRICT_TO_ELECTORAL_REGION[dist.id].shortName}` : ''} · ~${dist.votes.toLocaleString('tr-TR')} oy</div>
         </div>
         <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-violet-500/25 text-violet-200 border border-violet-400/30">${roundTag}</span>
       </div>
       ${focusHtml}
       <div class="mt-2 space-y-0.5">${listHtml}</div>
       <div class="mt-1.5 pt-1.5 border-t border-slate-800 text-[10px] text-slate-400">
-        Tıklayarak ilçe CB detay tablosunda seçin
+        Tıklayarak yandaki panelde ilçe CB sonuçlarını açın
       </div>
     `;
     tooltipEl.classList.remove('hidden');
@@ -1751,7 +1803,7 @@ function showDistrictTooltip(event, provId, distId, isNational = false) {
     <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-700/80">
       <div class="min-w-0">
         <div class="font-extrabold text-sm text-white truncate">${escapeHtml(dist.name)}</div>
-        <div class="text-[10px] text-slate-400">${provObj ? `${provObj.plate} ${provObj.name}` : ''} · ~${dist.votes.toLocaleString('tr-TR')} oy</div>
+        <div class="text-[10px] text-slate-400">${provObj ? `${provObj.plate} ${provObj.name}` : ''}${typeof DISTRICT_TO_ELECTORAL_REGION !== 'undefined' && DISTRICT_TO_ELECTORAL_REGION[dist.id] ? ` · ${DISTRICT_TO_ELECTORAL_REGION[dist.id].shortName}` : ''} · ~${dist.votes.toLocaleString('tr-TR')} oy</div>
       </div>
       ${sourceBadge}
     </div>
@@ -1759,7 +1811,7 @@ function showDistrictTooltip(event, provId, distId, isNational = false) {
     ${partyFocusHtml}
     <div class="mt-2 space-y-0.5">${top4Html}</div>
     <div class="mt-1.5 pt-1.5 border-t border-slate-800 text-[10px] text-slate-400">
-      Tıklayarak ilçe detay tablosunda seçin
+      Tıklayarak yandaki panelde ilçe sonuçlarını açın
     </div>
   `;
 

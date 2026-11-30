@@ -13,14 +13,14 @@ const INITIAL_PRES_DATA =
     : { candidates: [], transfers: {}, nextCandSeq: 1 };
 
 const state = {
-  electionView: 'parliament', // 'parliament' | 'presidential'
+  electionView: 'parliament', // Harita & detay görünümü: 'parliament' | 'presidential'
   presCandidates: INITIAL_PRES_DATA.candidates,
   presTransfers: INITIAL_PRES_DATA.transfers,
   nextPresCandSeq: INITIAL_PRES_DATA.nextCandSeq,
-  presStudioOpen: true,
+  presStudioOpen: false,      // CB aday & parti->aday dağıtım matrisi isteğe bağlı açılır/kapanır
   presRoundView: 1,           // 1 (1. Tur harita/tablo) | 2 (2. Tur harita/tablo)
   presRunoffShares: {},       // pairKey -> { [candId]: pctToCanonicalFirst }
-  presRunoffOpen: true,
+  presRunoffOpen: false,      // CB 2. tur dağıtım matrisi isteğe bağlı açılır/kapanır
   presMapMode: 'winner',      // 'winner' | 'candidate'
   presMapCandId: INITIAL_PRES_DATA.candidates[0]?.id || 'cand_1',
   presDistMapMode: 'winner',  // 'winner' | 'candidate'

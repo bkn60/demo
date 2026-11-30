@@ -1251,7 +1251,7 @@ function renderPresidentialTopCard() {
       .map((item) => {
         const dp = item.cand.directPartyId ? PARTY_MAP[item.cand.directPartyId] : null;
         const tagTxt = dp ? dp.short : 'Partisiz';
-        const isFocused = state.presMapMode === 'candidate' && state.presMapCandId === item.id;
+        const isFocused = state.electionView === 'presidential' && state.presMapMode === 'candidate' && state.presMapCandId === item.id;
         return `
           <button
             type="button"
@@ -1328,7 +1328,7 @@ function renderPresidentialRunoffPanel(activeCandId = null, activeInputKind = nu
   const runoff = presSim?.runoff;
   if (!sec) return;
 
-  if (state.electionView !== 'presidential' || !runoff) {
+  if (!runoff) {
     sec.classList.add('hidden');
     return;
   }
@@ -1360,11 +1360,12 @@ function renderPresidentialRunoffPanel(activeCandId = null, activeInputKind = nu
     }
   }
 
-  // Haritada 2. Turu Göster butonu & Dağıtım paneli aç/kapa
+  // Haritada 2. Turu Göster butonu & 2. Tur Dağıtım Matrisi aç/kapa
+  const isShowingRunoffMap = state.electionView === 'presidential' && state.presRoundView === 2;
   const mapBtn = document.getElementById('toggleRunoffMapBtn');
   if (mapBtn) {
-    if (state.presRoundView === 2) {
-      mapBtn.textContent = '🗺️ Haritada 2. Tur Aktif (1. Tura Dön)';
+    if (isShowingRunoffMap) {
+      mapBtn.textContent = '🗺️ Haritada 2. Tur Aktif (MV Haritasına Dön)';
       mapBtn.className =
         'px-2.5 py-1 rounded-lg font-bold bg-slate-900 hover:bg-slate-800 text-white transition shadow-xs';
     } else {
@@ -1378,7 +1379,10 @@ function renderPresidentialRunoffPanel(activeCandId = null, activeInputKind = nu
   const toggleBodyBtn = document.getElementById('togglePresRunoffBodyBtn');
   if (bodyEl) bodyEl.classList.toggle('hidden', !state.presRunoffOpen);
   if (toggleBodyBtn) {
-    toggleBodyBtn.textContent = state.presRunoffOpen ? '▲ Dağıtımı Gizle' : '▼ Dağıtımı Göster';
+    toggleBodyBtn.textContent = state.presRunoffOpen ? '▲ 2. Tur Dağıtım Matrisini Gizle' : '▼ 2. Tur Dağıtım Matrisini Aç';
+    toggleBodyBtn.className = state.presRunoffOpen
+      ? 'px-2.5 py-1 rounded-lg font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition'
+      : 'px-2.5 py-1 rounded-lg font-bold bg-white hover:bg-indigo-50 text-indigo-900 border border-indigo-300 transition';
   }
 
   // 1. Turda %50 geçildiyse açıklayıcı üst bilgi şeridi (panel yine tam görünür)
@@ -1464,6 +1468,8 @@ function renderPresidentialRunoffPanel(activeCandId = null, activeInputKind = nu
       </div>
     `;
   }
+
+  if (!state.presRunoffOpen) return;
 
   // 1. Tur aday oylarını 2. tura dağıtma satırları (odak korumalı)
   const listEl = document.getElementById('presRunoffTransfersContainer');
@@ -1596,7 +1602,13 @@ function renderPresidentialStudio(activeTransferKey = null) {
   const bodyEl = document.getElementById('presStudioBody');
   const toggleBtn = document.getElementById('togglePresStudioBtn');
   if (bodyEl) bodyEl.classList.toggle('hidden', !state.presStudioOpen);
-  if (toggleBtn) toggleBtn.textContent = state.presStudioOpen ? '▲ Gizle' : '▼ Aday & Matris Ayarlarını Aç';
+  if (toggleBtn) {
+    toggleBtn.textContent = state.presStudioOpen ? '▲ Matrisi Gizle' : '▼ Aday & Dağıtım Matrisini Aç';
+    toggleBtn.className = state.presStudioOpen
+      ? 'px-2.5 py-1 rounded-lg font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition'
+      : 'px-2.5 py-1 rounded-lg font-bold bg-violet-700 hover:bg-violet-800 text-white border border-violet-700 transition shadow-xs';
+  }
+  if (!state.presStudioOpen) return;
 
   // 1) Aday Kartları
   const cardsEl = document.getElementById('presCandidatesGrid');
@@ -2136,38 +2148,38 @@ function renderSummaryCards() {
   const baseSeats = state.baseSeats;
   const isPresView = state.electionView === 'presidential' && Boolean(state.presSim);
 
-  // Üst seçim türü geçiş düğmeleri ve panellerin görünürlüğü
-  document.querySelectorAll('.election-view-btn').forEach((btn) => {
-    const active = btn.getAttribute('data-election-view') === state.electionView;
-    btn.className = active
-      ? 'election-view-btn px-3 py-1.5 rounded-lg font-extrabold bg-slate-900 text-white shadow-xs transition'
-      : 'election-view-btn px-3 py-1.5 rounded-lg font-bold text-slate-700 hover:bg-slate-200/70 transition';
+  // Birleşik görünüm: Milletvekili ve Cumhurbaşkanlığı özetleri aynı sekmede birlikte görünür.
+  // Harita üst düğmeleri yalnızca harita & detay görünümünü (MV / CB 1. Tur / CB 2. Tur) seçer.
+  const activeMapDataset = !isPresView ? 'parliament' : state.presRoundView === 2 ? 'pres2' : 'pres1';
+  document.querySelectorAll('.map-dataset-btn').forEach((btn) => {
+    const ds = btn.getAttribute('data-map-dataset');
+    const active = ds === activeMapDataset;
+    if (ds === 'parliament') {
+      btn.className = active
+        ? 'map-dataset-btn px-2.5 py-0.5 rounded-md font-extrabold bg-slate-900 text-white shadow-xs transition'
+        : 'map-dataset-btn px-2.5 py-0.5 rounded-md font-bold text-slate-700 hover:bg-slate-200/70 transition';
+    } else if (ds === 'pres1') {
+      btn.className = active
+        ? 'map-dataset-btn px-2.5 py-0.5 rounded-md font-extrabold bg-violet-700 text-white shadow-xs transition'
+        : 'map-dataset-btn px-2.5 py-0.5 rounded-md font-bold text-violet-900 hover:bg-violet-100 transition';
+    } else {
+      btn.className = active
+        ? 'map-dataset-btn px-2.5 py-0.5 rounded-md font-extrabold bg-indigo-600 text-white shadow-xs transition'
+        : 'map-dataset-btn px-2.5 py-0.5 rounded-md font-bold text-indigo-900 hover:bg-indigo-100 transition';
+    }
   });
 
-  const parlTop = document.getElementById('parliamentTopSection');
-  const presTop = document.getElementById('presidentialTopSection');
-  const presRunoff = document.getElementById('presidentialRunoffSection');
-  const presStudio = document.getElementById('presidentialStudioSection');
   const parlMapCtrls = document.getElementById('parlMapModeControls');
   const presMapCtrls = document.getElementById('presMapModeControls');
-  const parlDistCtrls = document.getElementById('parlDistMapModeControls');
-  const presDistCtrls = document.getElementById('presDistMapModeControls');
-
-  if (parlTop) parlTop.classList.toggle('hidden', isPresView);
-  if (presTop) presTop.classList.toggle('hidden', !isPresView);
-  if (presRunoff) presRunoff.classList.toggle('hidden', !isPresView);
-  if (presStudio) presStudio.classList.toggle('hidden', !isPresView);
-
-  document.querySelectorAll('.pres-round-view-btn').forEach((btn) => {
-    const active = Number(btn.getAttribute('data-pres-round-view')) === state.presRoundView;
-    btn.className = active
-      ? 'pres-round-view-btn px-2 py-1 rounded-md font-bold bg-indigo-600 text-white shadow-xs transition'
-      : 'pres-round-view-btn px-2 py-1 rounded-md font-semibold text-indigo-900 hover:bg-indigo-100 transition';
-  });
   if (parlMapCtrls) parlMapCtrls.classList.toggle('hidden', isPresView);
   if (presMapCtrls) presMapCtrls.classList.toggle('hidden', !isPresView);
-  if (parlDistCtrls) parlDistCtrls.classList.toggle('hidden', isPresView);
-  if (presDistCtrls) presDistCtrls.classList.toggle('hidden', !isPresView);
+
+  // CB 1. Tur, CB 2. Tur ve CB Stüdyo başlık/özetlerini her zaman güncel tut
+  if (state.presSim) {
+    renderPresidentialTopCard();
+    renderPresidentialRunoffPanel();
+    renderPresidentialStudio();
+  }
   const isMilliBakiye = sim.seatSystem === 'milliBakiye';
   const hasAlliances = sim.allianceStats && sim.allianceStats.length > 0;
   const modeSuffix = hasAlliances
@@ -2251,8 +2263,6 @@ function renderSummaryCards() {
     if (pLeg) pLeg.classList.add('hidden');
     if (aLeg) aLeg.classList.add('hidden');
     renderMainMapPresLegend();
-    renderPresidentialTopCard();
-    renderPresidentialRunoffPanel();
   } else {
     if (mapTitleEl) {
       if (zoomedProvObj) {
@@ -2389,7 +2399,7 @@ function renderSummaryCards() {
         .slice()
         .sort((a, b) => b.totalSeats - a.totalSeats)
         .map((a) => {
-          const isFocused = state.mapMode === 'alliance' && state.mapAllianceFocusId === a.id;
+          const isFocused = state.electionView === 'parliament' && state.mapMode === 'alliance' && state.mapAllianceFocusId === a.id;
           return `
           <button
             type="button"
@@ -2568,7 +2578,7 @@ function renderNationalVotesCard() {
           ? `<span class="text-[9.5px] font-bold text-slate-600">${seats} MV</span>`
           : `<span class="text-[9.5px] text-slate-400">0 MV</span>`;
 
-      const isFocusedOnMap = state.mapMode === 'party' && state.mapPartyId === p.id;
+      const isFocusedOnMap = state.electionView === 'parliament' && state.mapMode === 'party' && state.mapPartyId === p.id;
       return `
         <div
           data-national-party-card="${p.id}"
@@ -2601,7 +2611,7 @@ function renderNationalVotesCard() {
 function renderMilliBakiyeInspector() {
   const card = document.getElementById('milliBakiyeInspectorCard');
   const sim = state.sim;
-  if (sim.seatSystem !== 'milliBakiye' || state.electionView === 'presidential') {
+  if (sim.seatSystem !== 'milliBakiye') {
     card.classList.add('hidden');
     return;
   }

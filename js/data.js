@@ -21,7 +21,6 @@ const PARTIES = [
   { id: 'dsp', name: 'Demokratik Sol Parti', short: 'DSP', color: '#0369A1', base: 0.10, defaultActive: false, isPlaceholder: true },
   { id: 'emep', name: 'Emek Partisi', short: 'EMEP', color: '#9F1239', base: 0.10, defaultActive: false, isPlaceholder: true },
   { id: 'sp', name: 'Saadet Partisi', short: 'SP', color: '#16A34A', base: 0.10, defaultActive: false, isPlaceholder: true },
-  { id: 'it', name: 'İT', short: 'İT', color: '#4F46E5', base: 0.10, defaultActive: false, isPlaceholder: true },
   { id: 'btp', name: 'Bağımsız Türkiye Partisi', short: 'BTP', color: '#0EA5E9', base: 0.10, defaultActive: false, isPlaceholder: true },
   { id: 'sol', name: 'SOL Parti', short: 'SOL', color: '#EF4444', base: 0.10, defaultActive: false, isPlaceholder: true },
   { id: 'hkp', name: 'Halkın Kurtuluş Partisi', short: 'HKP', color: '#7F1D1D', base: 0.10, defaultActive: false, isPlaceholder: true },

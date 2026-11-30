@@ -161,11 +161,11 @@ function setDistrictMapParty(partyId) {
 function focusPartyOnMaps(partyId) {
   if (!PARTY_MAP[partyId]) return;
   const alreadyFocused =
+    state.electionView === 'parliament' &&
     state.mapMode === 'party' &&
-    state.mapPartyId === partyId &&
-    state.districtMapMode === 'party' &&
-    state.districtMapPartyId === partyId;
+    state.mapPartyId === partyId;
 
+  state.electionView = 'parliament';
   if (alreadyFocused) {
     state.mapMode = 'winner';
     state.districtMapMode = 'winner';
@@ -173,7 +173,8 @@ function focusPartyOnMaps(partyId) {
     updateMapVisuals();
     renderDistrictDemoPanel();
     renderProvinceDetail();
-    showToast('Haritalar "Kazanan Parti" görünümüne döndürüldü.');
+    renderTableBody();
+    showToast('Harita "Kazanan Parti" görünümüne döndürüldü.');
     return;
   }
 
@@ -185,7 +186,8 @@ function focusPartyOnMaps(partyId) {
   updateMapVisuals();
   renderDistrictDemoPanel();
   renderProvinceDetail();
-  showToast(`Haritalarda ${PARTY_MAP[partyId].short} oy dağılımı gösteriliyor.`);
+  renderTableBody();
+  showToast(`MV haritasında ${PARTY_MAP[partyId].short} oy dağılımı gösteriliyor.`);
 }
 
 function syncColorsInCurrentSim() {
@@ -245,9 +247,7 @@ function setPartyColor(partyId, hexColor, finalize = false) {
   if (finalize) {
     renderVoteGroupsUI();
     renderAlliancesUI();
-    if (state.electionView === 'presidential') {
-      renderPresidentialStudio();
-    }
+    renderPresidentialStudio();
   }
 }
 
@@ -303,17 +303,19 @@ function focusAllianceOnMaps(allianceId) {
   if (!targetAll) return;
 
   const alreadyFocused =
+    state.electionView === 'parliament' &&
     state.mapMode === 'alliance' &&
-    state.mapAllianceFocusId === allianceId &&
-    state.districtMapMode === 'alliance' &&
-    state.districtMapAllianceFocusId === allianceId;
+    state.mapAllianceFocusId === allianceId;
 
+  state.electionView = 'parliament';
   if (alreadyFocused) {
     state.mapAllianceFocusId = 'all';
     state.districtMapAllianceFocusId = 'all';
     renderSummaryCards();
     updateMapVisuals();
     renderDistrictDemoPanel();
+    renderProvinceDetail();
+    renderTableBody();
     showToast('İttifak haritası "Tümü (Kazanan İttifak)" görünümüne döndürüldü.');
     return;
   }
@@ -326,7 +328,8 @@ function focusAllianceOnMaps(allianceId) {
   updateMapVisuals();
   renderDistrictDemoPanel();
   renderProvinceDetail();
-  showToast(`Haritalarda ${targetAll.name} oy dağılımı gösteriliyor.`);
+  renderTableBody();
+  showToast(`MV haritasında ${targetAll.name} oy dağılımı gösteriliyor.`);
 }
 
 
@@ -438,28 +441,50 @@ function resetActivePartiesToDefault() {
 /*************************************************************************
  * 14A. CUMHURBAŞKANLIĞI SEÇİMİ AKSİYONLARI
  *************************************************************************/
-function setElectionView(view) {
-  if (view !== 'parliament' && view !== 'presidential') return;
-  if (state.electionView === view) return;
-  state.electionView = view;
-  if (view === 'presidential' && !state.presSim && state.sim) {
-    state.presSim = runPresidentialSimulation(state.sim);
+function setMapDataset(dataset) {
+  if (dataset !== 'parliament' && dataset !== 'pres1' && dataset !== 'pres2') return;
+  const targetView = dataset === 'parliament' ? 'parliament' : 'presidential';
+  const targetRound = dataset === 'pres2' ? 2 : 1;
+
+  const unchanged =
+    state.electionView === targetView &&
+    (targetView === 'parliament' || state.presRoundView === targetRound);
+  if (unchanged) return;
+
+  state.electionView = targetView;
+  if (targetView === 'presidential') {
+    state.presRoundView = targetRound;
+    if (!state.presSim && state.sim) {
+      state.presSim = runPresidentialSimulation(state.sim);
+    }
+    const activeData = getActivePresData();
+    if (activeData && !activeData.candById[state.presMapCandId]) {
+      state.presMapCandId = activeData.candIds[0];
+    }
+    if (activeData && !activeData.candById[state.presDistMapCandId]) {
+      state.presDistMapCandId = activeData.candIds[0];
+    }
   }
+
   renderSummaryCards();
-  if (view === 'presidential') {
-    renderPresidentialStudio();
-  }
   updateMapVisuals();
   renderDistrictDemoPanel();
   renderProvinceDetail();
   renderTableBody();
 }
 
+function setElectionView(view) {
+  if (view === 'parliament') setMapDataset('parliament');
+  else if (view === 'presidential') setMapDataset(state.presRoundView === 2 ? 'pres2' : 'pres1');
+}
+
 function recomputePresidentialOnly(activeTransferKey = null) {
   if (!state.sim) return;
   state.presSim = runPresidentialSimulation(state.sim);
+  renderPresidentialTopCard();
+  renderPresidentialRunoffPanel();
+  renderPresidentialStudio(activeTransferKey);
   if (state.electionView === 'presidential') {
-    renderPresidentialStudio(activeTransferKey);
     renderSummaryCards();
     updateMapVisuals();
     renderDistrictDemoPanel();
@@ -673,13 +698,17 @@ function setDistPresMapCand(candId) {
 }
 
 function focusPresCandOnMaps(candId) {
-  const cand = getActivePresData()?.candById?.[candId] || state.presSim?.candById?.[candId];
+  const cand = state.presSim?.candById?.[candId];
   if (!cand) return;
   const already =
+    state.electionView === 'presidential' &&
     state.presMapMode === 'candidate' &&
-    state.presMapCandId === candId &&
-    state.presDistMapMode === 'candidate' &&
-    state.presDistMapCandId === candId;
+    state.presMapCandId === candId;
+
+  state.electionView = 'presidential';
+  if (state.presRoundView === 2 && !state.presSim?.runoff?.candById?.[candId]) {
+    state.presRoundView = 1;
+  }
 
   if (already) {
     state.presMapMode = 'winner';
@@ -688,7 +717,8 @@ function focusPresCandOnMaps(candId) {
     updateMapVisuals();
     renderDistrictDemoPanel();
     renderProvinceDetail();
-    showToast('CB haritaları "Kazanan Aday" görünümüne döndürüldü.');
+    renderTableBody();
+    showToast('CB haritası "Kazanan Aday" görünümüne döndürüldü.');
     return;
   }
 
@@ -700,7 +730,9 @@ function focusPresCandOnMaps(candId) {
   updateMapVisuals();
   renderDistrictDemoPanel();
   renderProvinceDetail();
-  showToast(`CB haritalarında ${cand.name} oy dağılımı gösteriliyor.`);
+  renderTableBody();
+  document.getElementById('mapContainer')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  showToast(`CB haritasında ${cand.name} oy dağılımı gösteriliyor.`);
 }
 
 function setPresRoundView(roundNum) {
@@ -740,7 +772,7 @@ function setPresRunoffShare(candId, shareToFinalistA, activeInputKind = null) {
   renderPresidentialTopCard();
   renderPresidentialRunoffPanel(candId, activeInputKind);
 
-  if (state.presRoundView === 2) {
+  if (state.electionView === 'presidential' && state.presRoundView === 2) {
     renderMainMapPresLegend();
     updateMapVisuals();
     renderDistrictDemoPanel();
@@ -770,7 +802,7 @@ function applyPresRunoffQuickSplit(eliminatedShareToA) {
   presSim.runoff = computePresidentialRunoff(presSim);
   renderPresidentialTopCard();
   renderPresidentialRunoffPanel();
-  if (state.presRoundView === 2) {
+  if (state.electionView === 'presidential' && state.presRoundView === 2) {
     renderSummaryCards();
     updateMapVisuals();
     renderDistrictDemoPanel();
@@ -788,7 +820,7 @@ function resetPresRunoffShares() {
   presSim.runoff = computePresidentialRunoff(presSim);
   renderPresidentialTopCard();
   renderPresidentialRunoffPanel();
-  if (state.presRoundView === 2) {
+  if (state.electionView === 'presidential' && state.presRoundView === 2) {
     renderSummaryCards();
     updateMapVisuals();
     renderDistrictDemoPanel();
@@ -1094,9 +1126,6 @@ function recomputeAndRender(activeInputPartyId = null) {
   state.sim = runSimulation();
   state.presSim = typeof runPresidentialSimulation === 'function' ? runPresidentialSimulation(state.sim) : null;
   updatePartyControlsUI(activeInputPartyId);
-  if (state.electionView === 'presidential') {
-    renderPresidentialStudio();
-  }
   renderSummaryCards();
   updateMapVisuals();
   renderDistrictDemoPanel();
@@ -1466,10 +1495,10 @@ function bindAllEvents() {
     renderTableBody();
   });
 
-  // Seçim türü geçişi (Milletvekili <-> Cumhurbaşkanlığı)
-  document.querySelectorAll('.election-view-btn').forEach((btn) => {
+  // Harita üst düğmeleri: Milletvekili / CB 1. Tur / CB 2. Tur geçişi
+  document.querySelectorAll('.map-dataset-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      setElectionView(btn.getAttribute('data-election-view'));
+      setMapDataset(btn.getAttribute('data-map-dataset'));
     });
   });
 
@@ -1614,7 +1643,15 @@ function bindAllEvents() {
   const toggleRunoffMapBtn = document.getElementById('toggleRunoffMapBtn');
   if (toggleRunoffMapBtn) {
     toggleRunoffMapBtn.addEventListener('click', () => {
-      setPresRoundView(state.presRoundView === 2 ? 1 : 2);
+      const isShowingR2 = state.electionView === 'presidential' && state.presRoundView === 2;
+      if (isShowingR2) {
+        setMapDataset('parliament');
+        showToast('Harita Milletvekili görünümüne döndü.');
+      } else {
+        setMapDataset('pres2');
+        document.getElementById('mapContainer')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        showToast('Haritada Cumhurbaşkanlığı 2. Tur sonuçları gösteriliyor.');
+      }
     });
   }
 

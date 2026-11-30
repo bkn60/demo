@@ -329,6 +329,112 @@ function focusAllianceOnMaps(allianceId) {
   showToast(`Haritalarda ${targetAll.name} oy dağılımı gösteriliyor.`);
 }
 
+
+/*************************************************************************
+ * 14-0. AKTİF / PASİF PARTİ YÖNETİMİ (EKLE / ÇIKAR / DİĞER'E AKTAR)
+ *************************************************************************/
+function sanitizePresidentialCandidatesForActiveParties() {
+  const activeSet = new Set(getActivePartyIds());
+  let removedNames = [];
+  let detachedNames = [];
+
+  for (let i = state.presCandidates.length - 1; i >= 0; i--) {
+    const c = state.presCandidates[i];
+    if (c.directPartyId && !activeSet.has(c.directPartyId)) {
+      if (state.presCandidates.length > 2) {
+        removedNames.push(c.name);
+        state.presCandidates.splice(i, 1);
+        for (const p of PARTIES) {
+          if (state.presTransfers[p.id]) delete state.presTransfers[p.id][c.id];
+        }
+        if (state.presMapCandId === c.id) state.presMapCandId = state.presCandidates[0]?.id || null;
+        if (state.presDistMapCandId === c.id) state.presDistMapCandId = state.presCandidates[0]?.id || null;
+      } else {
+        detachedNames.push(c.name);
+        c.directPartyId = null;
+      }
+    }
+  }
+  return { removedNames, detachedNames };
+}
+
+function activateParty(partyId) {
+  const party = PARTY_MAP[partyId];
+  if (!party || isPartyActive(partyId)) return;
+
+  state.activePartyIds = getActivePartyIds().concat([partyId]);
+  const newEffBase = computeEffectiveNationalBase();
+  const baseVal = Number((newEffBase[partyId] ?? party.base ?? 0.1).toFixed(2));
+  const curDiger = Math.max(0, Number(state.targetVotes.diger) || 0);
+  const deduct = Math.min(curDiger, baseVal);
+
+  state.targetVotes[partyId] = baseVal;
+  state.targetVotes.diger = Number(Math.max(0, curDiger - deduct).toFixed(2));
+
+  if (!state.presTransfers[partyId]) state.presTransfers[partyId] = {};
+  let trSum = 0;
+  for (const c of state.presCandidates) {
+    trSum += Math.max(0, Number(state.presTransfers[partyId][c.id]) || 0);
+  }
+  if (trSum <= 1e-9 && state.presCandidates.length > 0) {
+    const digerRow = state.presTransfers.diger || {};
+    let dSum = 0;
+    for (const c of state.presCandidates) {
+      const v = Number(digerRow[c.id]) || 0;
+      state.presTransfers[partyId][c.id] = v;
+      dSum += v;
+    }
+    if (dSum <= 1e-9) {
+      state.presTransfers[partyId][state.presCandidates[0].id] = 100;
+    }
+  }
+
+  populateMapPartySelectorsOnce();
+  populatePresidentialStaticSelectorsOnce();
+  recomputeAndRender();
+  showToast(`${party.short} aktif partilere eklendi (Baz: %${baseVal.toFixed(1)}).`);
+}
+
+function deactivateParty(partyId) {
+  const party = PARTY_MAP[partyId];
+  if (!party || partyId === 'diger' || !isPartyActive(partyId)) return;
+
+  const nonDigerActive = getActivePartyIds().filter((id) => id !== 'diger');
+  if (nonDigerActive.length <= 1) {
+    showToast("Diğer dışında en az 1 aktif parti kalmalıdır.");
+    return;
+  }
+
+  const prevTarget = Math.max(0, Number(state.targetVotes[partyId]) || 0);
+  state.activePartyIds = getActivePartyIds().filter((id) => id !== partyId);
+  state.targetVotes[partyId] = 0;
+  state.targetVotes.diger = Number(((Number(state.targetVotes.diger) || 0) + prevTarget).toFixed(2));
+
+  const cbInfo = sanitizePresidentialCandidatesForActiveParties();
+
+  populateMapPartySelectorsOnce();
+  populatePresidentialStaticSelectorsOnce();
+  recomputeAndRender();
+
+  let extra = '';
+  if (cbInfo.removedNames.length > 0) {
+    extra = ` · CB adayı (${cbInfo.removedNames.join(', ')}) kaldırıldı.`;
+  } else if (cbInfo.detachedNames.length > 0) {
+    extra = ` · CB adayı (${cbInfo.detachedNames.join(', ')}) partisiz yapıldı.`;
+  }
+  showToast(`${party.short} çıkarıldı; oyları Diğer havuzuna aktarıldı.${extra}`);
+}
+
+function resetActivePartiesToDefault() {
+  state.activePartyIds = [...DEFAULT_ACTIVE_PARTY_IDS];
+  state.targetVotes = { ...PRESETS.base2023 };
+  sanitizePresidentialCandidatesForActiveParties();
+  populateMapPartySelectorsOnce();
+  populatePresidentialStaticSelectorsOnce();
+  recomputeAndRender();
+  showToast('Aktif parti listesi varsayılan 2023 partilerine sıfırlandı.');
+}
+
 /*************************************************************************
  * 14A. CUMHURBAŞKANLIĞI SEÇİMİ AKSİYONLARI
  *************************************************************************/
@@ -363,7 +469,7 @@ function recomputePresidentialOnly(activeTransferKey = null) {
 }
 
 function applyPresidentialPreset(presetKey) {
-  const data = clonePresidentialPreset(presetKey);
+  const data = clonePresidentialPreset(presetKey, new Set(getActivePartyIds()));
   state.presCandidates = data.candidates;
   state.presTransfers = data.transfers;
   state.nextPresCandSeq = data.nextCandSeq;
@@ -376,7 +482,7 @@ function applyPresidentialPreset(presetKey) {
 
 function addPresidentialCandidate(customName = '', directPartyId = '') {
   const seq = state.nextPresCandSeq || state.presCandidates.length + 1;
-  const cleanParty = directPartyId && PARTY_MAP[directPartyId] ? directPartyId : null;
+  const cleanParty = directPartyId && PARTY_MAP[directPartyId] && directPartyId !== 'diger' && isPartyActive(directPartyId) ? directPartyId : null;
   const defaultColor = cleanParty
     ? PARTY_MAP[cleanParty].color
     : PRESIDENTIAL_COLOR_PALETTE[(seq - 1) % PRESIDENTIAL_COLOR_PALETTE.length];
@@ -440,7 +546,7 @@ function setPresidentialCandidateName(candId, newName) {
 function setPresidentialCandidateParty(candId, directPartyId) {
   const target = state.presCandidates.find((c) => c.id === candId);
   if (!target) return;
-  const cleanParty = directPartyId && PARTY_MAP[directPartyId] ? directPartyId : null;
+  const cleanParty = directPartyId && PARTY_MAP[directPartyId] && directPartyId !== 'diger' && isPartyActive(directPartyId) ? directPartyId : null;
   if (cleanParty) {
     for (const c of state.presCandidates) {
       if (c.id !== candId && c.directPartyId === cleanParty) {
@@ -705,20 +811,25 @@ function setShowProvinceDistrictPanel(visible, scrollIntoView = false) {
 }
 
 function normalizeTargetVotes() {
-  const sum = PARTIES.reduce((acc, p) => acc + Math.max(0, Number(state.targetVotes[p.id]) || 0), 0);
+  const activeParties = getActiveParties();
+  const sum = activeParties.reduce((acc, p) => acc + Math.max(0, Number(state.targetVotes[p.id]) || 0), 0);
   if (sum <= 0) {
-    state.targetVotes = { ...PRESETS.base2023 };
+    const effBase = computeEffectiveNationalBase();
+    for (const p of PARTIES) state.targetVotes[p.id] = isPartyActive(p.id) ? Number((effBase[p.id] || 0).toFixed(2)) : 0;
   } else {
     for (const p of PARTIES) {
-      state.targetVotes[p.id] = Number((((state.targetVotes[p.id] || 0) / sum) * 100).toFixed(2));
+      state.targetVotes[p.id] = isPartyActive(p.id)
+        ? Number((((Math.max(0, Number(state.targetVotes[p.id]) || 0)) / sum) * 100).toFixed(2))
+        : 0;
     }
   }
   recomputeAndRender();
-  showToast("Parti hedefleri orantılı olarak %100'e dengelendi.");
+  showToast("Aktif parti hedefleri orantılı olarak %100'e dengelendi.");
 }
 
 function applyPreset(presetName) {
   if (presetName === 'reset') {
+    state.activePartyIds = [...DEFAULT_ACTIVE_PARTY_IDS];
     state.targetVotes = { ...PRESETS.base2023 };
     state.swingSharpRatio = 50;
     state.uncertaintyNational = 0;
@@ -727,10 +838,36 @@ function applyPreset(presetName) {
     state.ipfEnabled = true;
     state.alliances = [];
     state.voteGroups = [];
+    populateMapPartySelectorsOnce();
+    populatePresidentialStaticSelectorsOnce();
   } else if (presetName === 'base2023') {
-    state.targetVotes = { ...PRESETS.base2023 };
+    const effBase = computeEffectiveNationalBase();
+    const nextTargets = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
+    for (const pid of getActivePartyIds()) {
+      nextTargets[pid] = Number((effBase[pid] || 0).toFixed(2));
+    }
+    state.targetVotes = nextTargets;
   } else if (PRESETS[presetName]) {
-    state.targetVotes = { ...PRESETS[presetName] };
+    const src = PRESETS[presetName];
+    const activeIds = getActivePartyIds();
+    const activeSet = new Set(activeIds);
+    const nextTargets = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
+    let digerPool = Number(src.diger) || 0;
+    let placeholderCarve = 0;
+
+    for (const p of PARTIES) {
+      if (p.id === 'diger') continue;
+      if (!p.isPlaceholder) {
+        const val = Number(src[p.id]) || 0;
+        if (activeSet.has(p.id)) nextTargets[p.id] = val;
+        else digerPool += val;
+      } else if (activeSet.has(p.id)) {
+        nextTargets[p.id] = 0.1;
+        placeholderCarve += 0.1;
+      }
+    }
+    nextTargets.diger = Number(Math.max(0.05, digerPool - placeholderCarve).toFixed(2));
+    state.targetVotes = nextTargets;
   }
   recomputeAndRender();
 }
@@ -872,19 +1009,22 @@ function applyImportedDistrictRecords(records) {
     const votes = numVal(rec.votes ?? rec.gecerli_oy ?? rec.oy);
     const baseSource = rec.base && typeof rec.base === 'object' ? rec.base : rec;
 
+    const presentIds = partyIds.filter((pid) => baseSource[pid] !== undefined && String(baseSource[pid]).trim() !== '');
     const rawBase = {};
     let sumP = 0;
-    for (const pid of partyIds) {
+    for (const pid of presentIds) {
       const val = Math.max(0, numVal(baseSource[pid]));
       rawBase[pid] = val;
       sumP += val;
     }
 
     if (sumP > 0) {
-      // Ham oy sayısı girildiyse veya toplam 100'den farklıysa yüzdeliğe normalize et
-      const normBase = {};
-      for (const pid of partyIds) {
+      const normBase = { ...(dist.base || {}) };
+      for (const pid of presentIds) {
         normBase[pid] = Number(((rawBase[pid] / sumP) * 100).toFixed(2));
+      }
+      for (const pp of PLACEHOLDER_PARTIES) {
+        if (normBase[pp.id] === undefined) normBase[pp.id] = 0.1;
       }
       dist.base = normBase;
       if (votes > 0) {
@@ -1000,6 +1140,42 @@ function bindAllEvents() {
       applyPreset(btn.getAttribute('data-preset'));
     });
   });
+
+  // Parti Ekle çekmecesi olayları
+  const toggleAddPartyBtn = document.getElementById('toggleAddPartyDrawerBtn');
+  const closeAddPartyBtn = document.getElementById('closeAddPartyDrawerBtn');
+  const resetActivePartiesBtn = document.getElementById('resetActivePartiesDefaultBtn');
+  const addPartySearchInp = document.getElementById('addPartySearchInput');
+  const inactiveListEl = document.getElementById('inactivePartiesList');
+
+  if (toggleAddPartyBtn) {
+    toggleAddPartyBtn.addEventListener('click', () => {
+      state.addPartyDrawerOpen = !state.addPartyDrawerOpen;
+      renderAddPartyDrawer();
+      if (state.addPartyDrawerOpen && addPartySearchInp) addPartySearchInp.focus();
+    });
+  }
+  if (closeAddPartyBtn) {
+    closeAddPartyBtn.addEventListener('click', () => {
+      state.addPartyDrawerOpen = false;
+      renderAddPartyDrawer();
+    });
+  }
+  if (resetActivePartiesBtn) {
+    resetActivePartiesBtn.addEventListener('click', resetActivePartiesToDefault);
+  }
+  if (addPartySearchInp) {
+    addPartySearchInp.addEventListener('input', (e) => {
+      state.addPartySearch = e.target.value;
+      renderAddPartyDrawer();
+    });
+  }
+  if (inactiveListEl) {
+    inactiveListEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-activate-party]');
+      if (btn) activateParty(btn.getAttribute('data-activate-party'));
+    });
+  }
 
   // Yumuşak <-> Keskin Geçiş slider & hızlı oran düğmeleri
   const swingSlider = document.getElementById('swingSharpRatioSlider');

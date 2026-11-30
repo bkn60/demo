@@ -3,36 +3,119 @@
 /*************************************************************************
  * 9. PARTİ KONTROLLERİ, BELİRSİZLİK VE İTTİFAK YÖNETİMİ ARAYÜZÜ
  *************************************************************************/
+function renderAddPartyDrawer() {
+  const drawer = document.getElementById('addPartyDrawer');
+  const countBadge = document.getElementById('inactivePartiesCountBadge');
+  const listEl = document.getElementById('inactivePartiesList');
+  const searchEl = document.getElementById('addPartySearchInput');
+
+  const inactive = getInactiveParties();
+  if (countBadge) countBadge.textContent = String(inactive.length);
+  if (!drawer || !listEl) return;
+
+  drawer.classList.toggle('hidden', !state.addPartyDrawerOpen);
+  if (searchEl && document.activeElement !== searchEl && searchEl.value !== (state.addPartySearch || '')) {
+    searchEl.value = state.addPartySearch || '';
+  }
+
+  if (!state.addPartyDrawerOpen) return;
+
+  const q = typeof normalizeTrName === 'function' ? normalizeTrName(state.addPartySearch || '') : String(state.addPartySearch || '').toLowerCase();
+  const filtered = inactive.filter((p) => {
+    if (!q) return true;
+    const nShort = typeof normalizeTrName === 'function' ? normalizeTrName(p.short) : p.short.toLowerCase();
+    const nName = typeof normalizeTrName === 'function' ? normalizeTrName(p.name) : p.name.toLowerCase();
+    return nShort.includes(q) || nName.includes(q) || p.id.includes(q);
+  });
+
+  if (inactive.length === 0) {
+    listEl.innerHTML = `<div class="text-[11px] text-emerald-900/75 py-1">Tüm partiler şu an aktif durumda.</div>`;
+    return;
+  }
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `<div class="text-[11px] text-slate-500 py-1">Aramanızla eşleşen pasif parti bulunamadı.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = filtered
+    .map((p) => {
+      const baseTxt = p.isPlaceholder ? '%0.1' : `%${p.base.toFixed(1)}`;
+      return `
+        <button
+          type="button"
+          data-activate-party="${p.id}"
+          title="${escapeHtml(p.name)} (Baz: ${baseTxt}) — Eklemek için tıklayın"
+          class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white hover:bg-emerald-600 hover:text-white text-slate-800 border border-emerald-200 hover:border-emerald-600 text-[10.5px] font-bold transition shadow-xs group"
+        >
+          <span class="w-2 h-2 rounded-full shrink-0" style="background:${p.color}"></span>
+          <span>${escapeHtml(p.short)}</span>
+          <span class="text-[9.5px] font-semibold text-slate-400 group-hover:text-emerald-100">${baseTxt}</span>
+          <span class="text-emerald-600 group-hover:text-white font-black">+</span>
+        </button>
+      `;
+    })
+    .join('');
+}
+
 function buildPartyControlsOnce() {
   const container = document.getElementById('partyControlsList');
-  container.innerHTML = PARTIES.map(
-    (p) => `
+  if (!container) return;
+
+  const activeParties = getActiveParties();
+  const key = activeParties.map((p) => p.id).join(',');
+  if (container.getAttribute('data-active-parties-key') === key && container.children.length > 0) {
+    return;
+  }
+  container.setAttribute('data-active-parties-key', key);
+
+  const effNatBase = state.sim?.effectiveNationalBase || computeEffectiveNationalBase();
+  const canDeactivateMore = activeParties.filter((p) => p.id !== 'diger').length > 1;
+
+  container.innerHTML = activeParties
+    .map((p) => {
+      const bVal = effNatBase[p.id] ?? p.base;
+      const tVal = Number(state.targetVotes[p.id] ?? bVal) || 0;
+      const removeBtn =
+        p.id === 'diger'
+          ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-500 shrink-0" title="Pasif partiler bu havuzda sayılır">Sabit</span>`
+          : `<button
+              type="button"
+              data-party-deactivate="${p.id}"
+              ${!canDeactivateMore ? 'disabled' : ''}
+              class="w-5 h-5 rounded-md flex items-center justify-center text-slate-400 hover:text-rose-700 hover:bg-rose-50 transition shrink-0 ${!canDeactivateMore ? 'opacity-30 cursor-not-allowed' : ''}"
+              title="${escapeHtml(p.short)} partisini çıkar (oyları Diğer havuzuna aktarılır)"
+              aria-label="${escapeHtml(p.short)} partisini çıkar"
+            >✕</button>`;
+
+      return `
       <div class="p-2 rounded-xl border border-slate-200/90 bg-slate-50/60 hover:bg-white transition space-y-1.5" data-party-row="${p.id}">
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center justify-between gap-1.5">
           <div class="flex items-center gap-1.5 min-w-0">
             <input
               type="color"
               data-party-color="${p.id}"
               value="${p.color}"
               class="color-dot-input w-3.5 h-3.5 shrink-0"
-              title="${p.short} rengini değiştir"
-              aria-label="${p.short} rengini değiştir"
+              title="${escapeHtml(p.short)} rengini değiştir"
+              aria-label="${escapeHtml(p.short)} rengini değiştir"
             />
-            <span class="text-xs font-extrabold text-slate-900">${p.short}</span>
+            <span class="text-xs font-extrabold text-slate-900 truncate" title="${escapeHtml(p.name)}">${escapeHtml(p.short)}</span>
             <span data-party-badge="${p.id}" class="text-[9.5px] font-bold px-1.5 py-0.5 rounded-md hidden"></span>
           </div>
-          <div class="flex items-center gap-1.5 shrink-0 tabular-nums">
-            <span class="text-[10px] text-slate-400 hidden sm:inline">2023: %${p.base.toFixed(1)}</span>
+          <div class="flex items-center gap-1 shrink-0 tabular-nums">
+            <span data-party-base-lbl="${p.id}" class="text-[10px] text-slate-400 hidden sm:inline">Baz: %${bVal.toFixed(1)}</span>
             <input
               type="number"
               min="0"
               max="80"
               step="0.1"
               data-party-num="${p.id}"
-              value="${state.targetVotes[p.id].toFixed(1)}"
+              value="${tVal.toFixed(1)}"
               class="w-16 px-1.5 py-0.5 text-right text-xs font-bold text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
             />
             <span data-party-sim="${p.id}" class="text-[10px] font-bold text-indigo-800 bg-indigo-50 border border-indigo-200/70 px-1.5 py-0.5 rounded-md w-12 text-right" title="Simülasyonda çıkan ülke geneli oy oranı"></span>
+            ${removeBtn}
           </div>
         </div>
         <input
@@ -41,13 +124,14 @@ function buildPartyControlsOnce() {
           max="65"
           step="0.1"
           data-party-range="${p.id}"
-          value="${state.targetVotes[p.id].toFixed(1)}"
+          value="${tVal.toFixed(1)}"
           class="w-full h-1.5 bg-slate-200 rounded-lg cursor-pointer"
           style="accent-color:${p.color}"
         />
       </div>
-    `
-  ).join('');
+    `;
+    })
+    .join('');
 
   container.querySelectorAll('[data-party-range]').forEach((sl) => {
     sl.addEventListener('input', () => {
@@ -74,11 +158,20 @@ function buildPartyControlsOnce() {
       setPartyColor(inp.getAttribute('data-party-color'), inp.value, true);
     });
   });
+
+  container.querySelectorAll('[data-party-deactivate]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      deactivateParty(btn.getAttribute('data-party-deactivate'));
+    });
+  });
 }
 
 function updatePartyControlsUI(activeInputPartyId = null) {
   const sim = state.sim;
   if (!sim) return;
+
+  buildPartyControlsOnce();
+  renderAddPartyDrawer();
 
   const total = sim.totalTarget;
   const badge = document.getElementById('totalVoteBadge');
@@ -90,11 +183,14 @@ function updatePartyControlsUI(activeInputPartyId = null) {
       : 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 tabular-nums';
 
   const eligibleSet = new Set(sim.eligibleParties);
+  const activeParties = getActiveParties();
+  const effNatBase = sim.effectiveNationalBase || computeEffectiveNationalBase();
 
-  for (const p of PARTIES) {
+  for (const p of activeParties) {
     const rangeEl = document.querySelector(`[data-party-range="${p.id}"]`);
     const numEl = document.querySelector(`[data-party-num="${p.id}"]`);
     const simEl = document.querySelector(`[data-party-sim="${p.id}"]`);
+    const baseEl = document.querySelector(`[data-party-base-lbl="${p.id}"]`);
     const bEl = document.querySelector(`[data-party-badge="${p.id}"]`);
     const colorEl = document.querySelector(`[data-party-color="${p.id}"]`);
 
@@ -108,6 +204,9 @@ function updatePartyControlsUI(activeInputPartyId = null) {
     if (numEl && activeInputPartyId !== p.id) {
       numEl.value = (state.targetVotes[p.id] || 0).toFixed(1);
     }
+    if (baseEl) {
+      baseEl.textContent = `Baz: %${(effNatBase[p.id] ?? p.base).toFixed(1)}`;
+    }
     if (simEl) {
       const w = sim.weightedNational[p.id] || 0;
       simEl.textContent = `%${w.toFixed(1)}`;
@@ -116,7 +215,14 @@ function updatePartyControlsUI(activeInputPartyId = null) {
       const allId = sim.memberToAlliance[p.id];
       const allObj = allId ? state.alliances.find((a) => a.id === allId) : null;
       if (p.id === 'diger') {
-        bEl.classList.add('hidden');
+        const inactiveCnt = getInactiveParties().length;
+        if (inactiveCnt > 0) {
+          bEl.classList.remove('hidden');
+          bEl.textContent = `+${inactiveCnt} Pasif`;
+          bEl.className = 'text-[9.5px] font-bold px-1.5 py-0.5 rounded-md bg-slate-200/80 text-slate-600 border border-slate-300';
+        } else {
+          bEl.classList.add('hidden');
+        }
       } else if (state.thresholdEnabled && !eligibleSet.has(p.id)) {
         bEl.classList.remove('hidden');
         bEl.textContent = 'Baraj Altı';
@@ -124,7 +230,7 @@ function updatePartyControlsUI(activeInputPartyId = null) {
       } else if (allObj) {
         bEl.classList.remove('hidden');
         bEl.textContent = allObj.name;
-        bEl.className = 'text-[9.5px] font-bold px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-200 max-w-[110px] truncate';
+        bEl.className = 'text-[9.5px] font-bold px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-200 max-w-[100px] truncate';
       } else {
         bEl.classList.add('hidden');
       }
@@ -211,44 +317,99 @@ function renderVoteGroupsUI() {
   }
 
   const sim = state.sim;
+  const activeParties = getActiveParties();
+  const inactiveParties = getInactiveParties();
+  const effNatBase = sim.effectiveNationalBase || computeEffectiveNationalBase();
+  const digerGroupObj = state.voteGroups.find((g) => g.members.includes('diger'));
 
   container.innerHTML = state.voteGroups
     .map((grp) => {
-      const basePct = grp.members.reduce((acc, m) => acc + (PARTY_MAP[m]?.base || 0), 0);
-      const simPct = grp.members.reduce((acc, m) => acc + (sim.weightedNational[m] || 0), 0);
+      const activeMembers = grp.members.filter((m) => isPartyActive(m));
+      const inactiveMembers = grp.members.filter((m) => !isPartyActive(m) && PARTY_MAP[m]);
+      const basePct = activeMembers.reduce((acc, m) => acc + (effNatBase[m] || 0), 0);
+      const simPct = activeMembers.reduce((acc, m) => acc + (sim.weightedNational[m] || 0), 0);
       const diffPct = simPct - basePct;
       const diffSign = diffPct > 0.005 ? '+' : '';
       const badgeCls =
-        grp.members.length >= 2
+        activeMembers.length >= 2
           ? 'bg-teal-50 text-teal-900 border-teal-200'
           : 'bg-slate-50 text-slate-500 border-slate-200';
       const badgeText =
-        grp.members.length === 0
-          ? 'Üye seçin'
+        activeMembers.length === 0
+          ? inactiveMembers.length > 0
+            ? `${inactiveMembers.length} Pasif`
+            : 'Üye seçin'
           : `%${basePct.toFixed(1)} → %${simPct.toFixed(1)} (${diffSign}${diffPct.toFixed(1)})`;
 
-      const partyPills = PARTIES.map((p) => {
-        const inThis = grp.members.includes(p.id);
-        const inOther = !inThis && state.voteGroups.some((o) => o.id !== grp.id && o.members.includes(p.id));
-        return `
-          <button
-            type="button"
-            data-vg-toggle="${grp.id}"
-            data-party-id="${p.id}"
-            class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition ${
-              inThis
-                ? 'bg-teal-900 text-white border-teal-900 shadow-xs'
-                : inOther
-                  ? 'bg-slate-50 text-slate-400 border-slate-200 hover:bg-slate-100'
-                  : 'bg-white text-slate-700 border-slate-200 hover:border-teal-400'
-            }"
-            title="${inThis ? 'Gruptan çıkar' : inOther ? 'Başka gruptan buraya taşı' : 'Gruba ekle'}"
-          >
-            <span class="w-2 h-2 rounded-full shrink-0" style="background:${p.color}"></span>
-            <span>${p.short}</span>
-          </button>
-        `;
-      }).join('');
+      const activePills = activeParties
+        .map((p) => {
+          const inThis = grp.members.includes(p.id);
+          const inOther = !inThis && state.voteGroups.some((o) => o.id !== grp.id && o.members.includes(p.id));
+          return `
+            <button
+              type="button"
+              data-vg-toggle="${grp.id}"
+              data-party-id="${p.id}"
+              class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition ${
+                inThis
+                  ? 'bg-teal-900 text-white border-teal-900 shadow-xs'
+                  : inOther
+                    ? 'bg-slate-50 text-slate-400 border-slate-200 hover:bg-slate-100'
+                    : 'bg-white text-slate-700 border-slate-200 hover:border-teal-400'
+              }"
+              title="${inThis ? 'Gruptan çıkar' : inOther ? 'Başka gruptan buraya taşı' : 'Gruba ekle'}"
+            >
+              <span class="w-2 h-2 rounded-full shrink-0" style="background:${p.color}"></span>
+              <span>${escapeHtml(p.short)}</span>
+            </button>
+          `;
+        })
+        .join('');
+
+      const inactiveAssignedPills = inactiveMembers
+        .map((pid) => {
+          const p = PARTY_MAP[pid];
+          return `
+            <button
+              type="button"
+              data-vg-toggle="${grp.id}"
+              data-party-id="${p.id}"
+              class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border border-dashed bg-teal-50/80 text-teal-900 border-teal-400 hover:bg-rose-50 hover:text-rose-800 hover:border-rose-300 transition"
+              title="${escapeHtml(p.name)} (Pasif — aktif edilene kadar ${digerGroupObj ? escapeHtml(digerGroupObj.name) : 'Diğer'} üzerinden hesaplanır). Çıkarmak için tıklayın."
+            >
+              <span class="w-2 h-2 rounded-full shrink-0 opacity-75" style="background:${p.color}"></span>
+              <span>${escapeHtml(p.short)}</span>
+              <span class="text-[8.5px] opacity-75">Pasif ✕</span>
+            </button>
+          `;
+        })
+        .join('');
+
+      const availableInactive = inactiveParties.filter((p) => !grp.members.includes(p.id));
+      const inactiveSelectHtml =
+        availableInactive.length > 0
+          ? `<div class="flex items-center gap-1.5 pt-1 border-t border-teal-100">
+               <select
+                 data-vg-add-inactive="${grp.id}"
+                 class="flex-1 min-w-0 px-2 py-0.5 rounded-md border border-teal-200 bg-teal-50/40 text-[10px] font-semibold text-teal-950 focus:outline-none focus:ring-1 focus:ring-teal-500"
+               >
+                 <option value="">+ Pasif parti ekle (${availableInactive.length})...</option>
+                 ${availableInactive
+                   .map((p) => {
+                     const otherGrp = state.voteGroups.find((o) => o.id !== grp.id && o.members.includes(p.id));
+                     return `<option value="${p.id}">${escapeHtml(p.short)} — ${escapeHtml(p.name)}${otherGrp ? ` (${escapeHtml(otherGrp.name)})` : ''}</option>`;
+                   })
+                   .join('')}
+               </select>
+             </div>`
+          : '';
+
+      const inactiveNote =
+        inactiveMembers.length > 0
+          ? `<div class="text-[9.5px] text-teal-900/75 leading-snug">
+               Pasif üyeler aktif edilene kadar <strong>${digerGroupObj ? escapeHtml(digerGroupObj.name) : "Diğer'in grubu"}</strong> üzerinden hesaplanır.
+             </div>`
+          : '';
 
       return `
         <div class="p-2.5 rounded-lg bg-white border border-teal-200/90 space-y-2 shadow-xs">
@@ -276,7 +437,9 @@ function renderVoteGroupsUI() {
               </button>
             </div>
           </div>
-          <div class="flex flex-wrap gap-1">${partyPills}</div>
+          <div class="flex flex-wrap gap-1">${activePills}${inactiveAssignedPills}</div>
+          ${inactiveNote}
+          ${inactiveSelectHtml}
         </div>
       `;
     })
@@ -285,6 +448,15 @@ function renderVoteGroupsUI() {
   container.querySelectorAll('[data-vg-toggle]').forEach((btn) => {
     btn.addEventListener('click', () => {
       togglePartyInVoteGroup(btn.getAttribute('data-vg-toggle'), btn.getAttribute('data-party-id'));
+    });
+  });
+
+  container.querySelectorAll('[data-vg-add-inactive]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const pid = sel.value;
+      if (pid) {
+        togglePartyInVoteGroup(sel.getAttribute('data-vg-add-inactive'), pid);
+      }
     });
   });
 
@@ -368,13 +540,14 @@ function renderAlliancesUI() {
     return;
   }
 
-  const assignableParties = PARTIES.filter((p) => p.id !== 'diger');
+  const assignableParties = getActiveParties().filter((p) => p.id !== 'diger');
   const sim = state.sim;
 
   container.innerHTML = state.alliances
     .map((all) => {
-      const totalPct = all.members.reduce((acc, m) => acc + (sim.weightedNational[m] || 0), 0);
-      const totalMV = all.members.reduce((acc, m) => acc + (sim.seatsTotal[m] || 0), 0);
+      const activeAllMembers = all.members.filter((m) => isPartyActive(m));
+      const totalPct = activeAllMembers.reduce((acc, m) => acc + (sim.weightedNational[m] || 0), 0);
+      const totalMV = activeAllMembers.reduce((acc, m) => acc + (sim.seatsTotal[m] || 0), 0);
       const passed = !state.thresholdEnabled || totalPct >= 7.0;
       const badgeCls = passed
         ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
@@ -525,7 +698,10 @@ function applyAlliancePreset2023() {
  * 11. TBMM ÖZET KARTLARI VE MİLLİ BAKİYE DENETÇİSİ
  *************************************************************************/
 function populateMapPartySelectorsOnce() {
-  const optionsHtml = PARTIES.map(
+  const activeParties = getActiveParties();
+  if (!isPartyActive(state.mapPartyId)) state.mapPartyId = activeParties[0].id;
+  if (!isPartyActive(state.districtMapPartyId)) state.districtMapPartyId = activeParties[0].id;
+  const optionsHtml = activeParties.map(
     (p) => `<option value="${p.id}">${p.short} — ${escapeHtml(p.name)}</option>`
   ).join('');
 
@@ -551,7 +727,8 @@ function renderMainMapPartyLegend() {
   if (!sim || !legendEl) return;
 
   const isPartyMode = state.mapMode === 'party';
-  const activePid = PARTY_MAP[state.mapPartyId] ? state.mapPartyId : PARTIES[0].id;
+  const activeList = getActiveParties();
+  const activePid = PARTY_MAP[state.mapPartyId] && isPartyActive(state.mapPartyId) ? state.mapPartyId : activeList[0].id;
   const party = PARTY_MAP[activePid];
 
   if (wrapEl) wrapEl.classList.toggle('hidden', !isPartyMode);
@@ -569,7 +746,7 @@ function renderMainMapPartyLegend() {
   const midVal = (stats.minVal + stats.maxVal) / 2;
   const unitName = isDistLevel ? 'ilçe' : 'il';
 
-  const quickPillsHtml = PARTIES.map((p) => {
+  const quickPillsHtml = activeList.map((p) => {
     const active = p.id === activePid;
     return `
       <button
@@ -654,7 +831,7 @@ function renderDistrictMapPartyLegend(distSim) {
   const scale = buildPartyColorScale(party.color, stats.minVal, stats.maxVal);
   const midVal = (stats.minVal + stats.maxVal) / 2;
 
-  const quickPillsHtml = PARTIES.map((p) => {
+  const quickPillsHtml = activeList.map((p) => {
     const active = p.id === activePid;
     return `
       <button
@@ -1001,9 +1178,16 @@ function renderDistrictMapAllianceLegend(distSim) {
 function populatePresidentialStaticSelectorsOnce() {
   const newPartySel = document.getElementById('newPresCandPartySelect');
   if (newPartySel) {
+    const prev = newPartySel.value;
+    const activeNonDiger = getActiveParties().filter((p) => p.id !== 'diger');
     newPartySel.innerHTML =
       '<option value="">Partisiz (Bağımsız)</option>' +
-      PARTIES.map((p) => `<option value="${p.id}">Ana Parti: ${p.short} (${escapeHtml(p.name)})</option>`).join('');
+      activeNonDiger.map((p) => `<option value="${p.id}">Ana Parti: ${p.short} (${escapeHtml(p.name)})</option>`).join('');
+    if (prev && activeNonDiger.some((p) => p.id === prev)) {
+      newPartySel.value = prev;
+    } else {
+      newPartySel.value = '';
+    }
   }
 }
 
@@ -1417,9 +1601,10 @@ function renderPresidentialStudio(activeTransferKey = null) {
   // 1) Aday Kartları
   const cardsEl = document.getElementById('presCandidatesGrid');
   if (cardsEl) {
+    const activeNonDiger = getActiveParties().filter((p) => p.id !== 'diger');
     const partyOptionsBase =
       '<option value="">Partisiz (Bağımsız)</option>' +
-      PARTIES.map((p) => `<option value="${p.id}">${p.short} (${escapeHtml(p.name)})</option>`).join('');
+      activeNonDiger.map((p) => `<option value="${p.id}">${p.short} (${escapeHtml(p.name)})</option>`).join('');
 
     const canDelete = state.presCandidates.length > 2;
     cardsEl.innerHTML = state.presCandidates
@@ -1517,11 +1702,12 @@ function renderPresidentialStudio(activeTransferKey = null) {
   if (!matEl) return;
 
   const existingColsKey = matEl.getAttribute('data-cand-cols-key');
-  const currentColsKey = state.presCandidates.map((c) => `${c.id}:${c.name}:${c.color}:${c.directPartyId || ''}`).join('|');
+  const activeParties = getActiveParties();
+  const currentColsKey = state.presCandidates.map((c) => `${c.id}:${c.name}:${c.color}:${c.directPartyId || ''}`).join('|') + '||' + activeParties.map((p) => p.id).join(',');
 
   if (activeTransferKey && existingColsKey === currentColsKey && matEl.querySelector('table')) {
     // Sadece satır toplamlarını, direkt/dolaylı rozetlerini ve odaklanmayan girdileri anlık güncelle
-    for (const p of PARTIES) {
+    for (const p of activeParties) {
       const sum = presSim.transferRowSums[p.id] || 0;
       const sumBadge = matEl.querySelector(`[data-pres-row-sum="${p.id}"]`);
       if (sumBadge) {
@@ -1570,7 +1756,7 @@ function renderPresidentialStudio(activeTransferKey = null) {
     })
     .join('');
 
-  const rowsHtml = PARTIES.map((p) => {
+  const rowsHtml = activeParties.map((p) => {
     const natPct = state.sim?.weightedNational?.[p.id] || 0;
     const sum = presSim.transferRowSums[p.id] || 0;
     const sumOk = Math.abs(sum - 100) <= 0.15;
@@ -2138,7 +2324,7 @@ function renderSummaryCards() {
   if (natDistBar) {
     if (!isPresView && isDistLevel && sim.districtSummary) {
       const ds = sim.districtSummary;
-      const winHtml = PARTIES.filter((p) => (ds.winnersCount[p.id] || 0) > 0)
+      const winHtml = getActiveParties().filter((p) => (ds.winnersCount[p.id] || 0) > 0)
         .sort((a, b) => ds.winnersCount[b.id] - ds.winnersCount[a.id])
         .map(
           (p) => `
@@ -2225,7 +2411,7 @@ function renderSummaryCards() {
   }
 
   // 600 MV Yığılmış Çubuk & Rozetler
-  const seatParties = PARTIES.filter((p) => sim.seatsTotal[p.id] > 0 || baseSeats[p.id] > 0).sort(
+  const seatParties = getActiveParties().filter((p) => (sim.seatsTotal[p.id] || 0) > 0 || (baseSeats[p.id] || 0) > 0).sort(
     (a, b) => (sim.seatsTotal[b.id] || 0) - (sim.seatsTotal[a.id] || 0)
   );
 
@@ -2303,7 +2489,7 @@ function renderSummaryCards() {
   document.getElementById('kpiRepresentedValue').textContent = `%${representedPct.toFixed(1)}`;
   document.getElementById('kpiRepresentedSub').textContent = `Baraj altı / Diğer: %${unrepresentedPct.toFixed(1)}`;
 
-  document.getElementById('kpiProvinceWinners').innerHTML = PARTIES.filter(
+  document.getElementById('kpiProvinceWinners').innerHTML = getActiveParties().filter(
     (p) => (sim.provinceWinnersCount[p.id] || 0) > 0
   )
     .sort((a, b) => sim.provinceWinnersCount[b.id] - sim.provinceWinnersCount[a.id])
@@ -2330,14 +2516,17 @@ function renderNationalVotesCard() {
   if (!barEl || !gridEl) return;
 
   const eligibleSet = new Set(sim.eligibleParties);
-  const sorted = PARTIES.map((p) => {
+  const activeParties = getActiveParties();
+  const effNatBase = sim.effectiveNationalBase || computeEffectiveNationalBase();
+  const sorted = activeParties.map((p) => {
     const pct = sim.weightedNational[p.id] || 0;
     const targetPct = sim.normTarget ? (sim.normTarget[p.id] || 0) : (state.targetVotes[p.id] || 0);
-    const diffBase = pct - p.base;
+    const basePct = effNatBase[p.id] ?? p.base;
+    const diffBase = pct - basePct;
     const diffTarget = pct - targetPct;
     const seats = sim.seatsTotal[p.id] || 0;
     const belowThreshold = state.thresholdEnabled && p.id !== 'diger' && !eligibleSet.has(p.id);
-    return { p, pct, targetPct, diffBase, diffTarget, seats, belowThreshold };
+    return { p, pct, targetPct, basePct, diffBase, diffTarget, seats, belowThreshold };
   }).sort((a, b) => b.pct - a.pct);
 
   if (totalBadgeEl) {
@@ -2362,7 +2551,7 @@ function renderNationalVotesCard() {
     .join('');
 
   gridEl.innerHTML = sorted
-    .map(({ p, pct, targetPct, diffBase, diffTarget, seats, belowThreshold }) => {
+    .map(({ p, pct, targetPct, basePct, diffBase, diffTarget, seats, belowThreshold }) => {
       const bSign = diffBase > 0.005 ? '+' : '';
       const bCls =
         diffBase > 0.005 ? 'text-emerald-600' : diffBase < -0.005 ? 'text-rose-600' : 'text-slate-400';
@@ -2371,7 +2560,7 @@ function renderNationalVotesCard() {
       const tSign = diffTarget > 0 ? '+' : '';
       const targetLine = showTargetDelta
         ? `<div class="text-[9.5px] font-semibold text-indigo-700 truncate" title="Hedef: %${targetPct.toFixed(2)} (Fark: ${tSign}${diffTarget.toFixed(2)})">Hdf %${targetPct.toFixed(1)} (${tSign}${diffTarget.toFixed(1)})</div>`
-        : `<div class="text-[9.5px] text-slate-400 truncate">2023: %${p.base.toFixed(1)}</div>`;
+        : `<div class="text-[9.5px] text-slate-400 truncate">Baz: %${basePct.toFixed(1)}</div>`;
 
       const statusPill = belowThreshold
         ? `<span class="text-[9px] font-bold px-1 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200">Baraj Altı</span>`
@@ -2942,7 +3131,7 @@ function renderMapSideResultsPanel() {
       })
       .join('');
 
-    const chips = PARTIES.filter((p) => (rRes.seats[p.id] || 0) > 0)
+    const chips = getActiveParties().filter((p) => (rRes.seats[p.id] || 0) > 0)
       .sort((a, b) => rRes.seats[b.id] - rRes.seats[a.id])
       .map(
         (p) => `
@@ -3019,7 +3208,7 @@ function renderMapSideResultsPanel() {
     })
     .join('');
 
-  const chips = PARTIES.filter((p) => (res.seats[p.id] || 0) > 0)
+  const chips = getActiveParties().filter((p) => (res.seats[p.id] || 0) > 0)
     .sort((a, b) => res.seats[b.id] - res.seats[a.id])
     .map(
       (p) => `
@@ -3239,7 +3428,7 @@ function renderProvinceProof(res, selReg = null) {
     const regRowsHtml = res.regions
       .map((r) => {
         const isSel = selReg && selReg.id === r.id;
-        const rChips = PARTIES.filter((p) => (r.seats[p.id] || 0) > 0)
+        const rChips = getActiveParties().filter((p) => (r.seats[p.id] || 0) > 0)
           .sort((a, b) => r.seats[b.id] - r.seats[a.id])
           .map(
             (p) => `
@@ -3486,7 +3675,7 @@ function renderProvinceProof(res, selReg = null) {
         : `%${softPct} Yumuşak + %${sharpPct} Keskin`;
 
   const gainChips = !sim.hasMultiMemberVoteGroup && softPct > 0
-    ? PARTIES.filter((p) => (sim.partyMeta[p.id]?.gainShare || 0) > 0.0005)
+    ? getActiveParties().filter((p) => (sim.partyMeta[p.id]?.gainShare || 0) > 0.0005)
         .sort((a, b) => sim.partyMeta[b.id].gainShare - sim.partyMeta[a.id].gainShare)
         .slice(0, 4)
         .map((p) => `${p.short}: %${(sim.partyMeta[p.id].gainShare * 100).toFixed(1)}`)
@@ -3646,6 +3835,11 @@ function renderTableBody() {
     return;
   }
 
+  const top5Cols = getActiveParties()
+    .filter((p) => p.id !== 'diger')
+    .sort((a, b) => (sim.weightedNational[b.id] || 0) - (sim.weightedNational[a.id] || 0))
+    .slice(0, 5);
+
   if (titleEl) titleEl.textContent = '81 İl Karşılaştırmalı Sonuç Tablosu';
   if (thead) {
     thead.innerHTML = `
@@ -3653,11 +3847,7 @@ function renderTableBody() {
         <th class="py-2 px-3">İl</th>
         <th class="py-2 px-2 text-center">MV</th>
         <th class="py-2 px-2">1. Parti</th>
-        <th class="py-2 px-2 text-right">AKP</th>
-        <th class="py-2 px-2 text-right">YEP</th>
-        <th class="py-2 px-2 text-right">MHP</th>
-        <th class="py-2 px-2 text-right">İYİ</th>
-        <th class="py-2 px-2 text-right">DEM</th>
+        ${top5Cols.map((p) => `<th class="py-2 px-2 text-right">${escapeHtml(p.short)}</th>`).join('')}
         <th class="py-2 px-3">Vekil Dağılımı</th>
       </tr>
     `;
@@ -3690,7 +3880,7 @@ function renderTableBody() {
       const winP = PARTY_MAP[res.winnerId];
       const isSelected = prov.id === state.selectedProvinceId;
 
-      const seatsSummary = PARTIES.filter((p) => (res.seats[p.id] || 0) > 0)
+      const seatsSummary = getActiveParties().filter((p) => (res.seats[p.id] || 0) > 0)
         .sort((a, b) => res.seats[b.id] - res.seats[a.id])
         .map(
           (p) => `
@@ -3719,11 +3909,7 @@ function renderTableBody() {
               ${winP.short}
             </span>
           </td>
-          <td class="py-2 px-2 text-right">${res.simVotes.akp.toFixed(1)}</td>
-          <td class="py-2 px-2 text-right">${res.simVotes.chp.toFixed(1)}</td>
-          <td class="py-2 px-2 text-right">${res.simVotes.mhp.toFixed(1)}</td>
-          <td class="py-2 px-2 text-right">${res.simVotes.iyi.toFixed(1)}</td>
-          <td class="py-2 px-2 text-right">${res.simVotes.dem.toFixed(1)}</td>
+          ${top5Cols.map((p) => `<td class="py-2 px-2 text-right">${(res.simVotes[p.id] || 0).toFixed(1)}</td>`).join('')}
           <td class="py-2 px-3">
             <div class="flex flex-wrap gap-1">${seatsSummary}</div>
           </td>
@@ -3960,7 +4146,12 @@ function renderDistrictDemoPanel() {
     return;
   }
 
-  // Milletvekili görünümü ilçe tablosu başlıkları
+  // Milletvekili görünümü ilçe tablosu başlıkları (en yüksek oy alan 6 aktif parti dinamik)
+  const top6DistCols = getActiveParties()
+    .filter((p) => p.id !== 'diger')
+    .sort((a, b) => (distSim.provTargetVotes?.[b.id] || 0) - (distSim.provTargetVotes?.[a.id] || 0))
+    .slice(0, 6);
+
   const distHeadRestore = document.getElementById('provinceDistrictsTableHead');
   if (distHeadRestore) {
     distHeadRestore.innerHTML = `
@@ -3969,12 +4160,7 @@ function renderDistrictDemoPanel() {
         ${hasRegions ? '<th class="py-1.5 px-2">Bölge</th>' : ''}
         <th class="py-1.5 px-2 text-right">Geçerli Oy</th>
         <th class="py-1.5 px-2">1. Parti</th>
-        <th class="py-1.5 px-2 text-right">AKP</th>
-        <th class="py-1.5 px-2 text-right">YEP</th>
-        <th class="py-1.5 px-2 text-right">MHP</th>
-        <th class="py-1.5 px-2 text-right">İYİ</th>
-        <th class="py-1.5 px-2 text-right">DEM</th>
-        <th class="py-1.5 px-2 text-right">YRP</th>
+        ${top6DistCols.map((p) => `<th class="py-1.5 px-2 text-right">${escapeHtml(p.short)}</th>`).join('')}
       </tr>
     `;
   }
@@ -3986,7 +4172,7 @@ function renderDistrictDemoPanel() {
       ? `2 Aşamalı IPF: ${distSim.ipfStage1Iterations}+${distSim.ipfStage2Iterations} adım (maks hata %${distSim.ipfMaxErrPct.toFixed(3)})`
       : `İl Uyumlama (IPF): ${distSim.ipfIterations} adım (maks hata %${distSim.ipfMaxErrPct.toFixed(3)})`;
 
-  const winnersHtml = PARTIES.filter((p) => (distSim.districtWinnersCount[p.id] || 0) > 0)
+  const winnersHtml = getActiveParties().filter((p) => (distSim.districtWinnersCount[p.id] || 0) > 0)
     .sort((a, b) => distSim.districtWinnersCount[b.id] - distSim.districtWinnersCount[a.id])
     .map(
       (p) => `
@@ -4053,12 +4239,7 @@ function renderDistrictDemoPanel() {
               ${winP.short}
             </span>
           </td>
-          <td class="py-1.5 px-2 text-right">${r.simVotes.akp.toFixed(1)}</td>
-          <td class="py-1.5 px-2 text-right">${r.simVotes.chp.toFixed(1)}</td>
-          <td class="py-1.5 px-2 text-right">${r.simVotes.mhp.toFixed(1)}</td>
-          <td class="py-1.5 px-2 text-right">${r.simVotes.iyi.toFixed(1)}</td>
-          <td class="py-1.5 px-2 text-right">${r.simVotes.dem.toFixed(1)}</td>
-          <td class="py-1.5 px-2 text-right">${r.simVotes.yrp.toFixed(1)}</td>
+          ${top6DistCols.map((p) => `<td class="py-1.5 px-2 text-right">${(r.simVotes[p.id] || 0).toFixed(1)}</td>`).join('')}
         </tr>
       `;
     })
@@ -4071,21 +4252,11 @@ function renderDistrictDemoPanel() {
       <td class="py-1.5 px-2.5" ${hasRegions ? 'colspan="2"' : ''}>${distSim.districts.length} İlçe Ort. (IPF)</td>
       <td class="py-1.5 px-2 text-right">${distSim.totalVotes.toLocaleString('tr-TR')}</td>
       <td class="py-1.5 px-2 text-[10px] text-emerald-700">İl Uyumlu ✓</td>
-      <td class="py-1.5 px-2 text-right">${chk.akp.toFixed(2)}</td>
-      <td class="py-1.5 px-2 text-right">${chk.chp.toFixed(2)}</td>
-      <td class="py-1.5 px-2 text-right">${chk.mhp.toFixed(2)}</td>
-      <td class="py-1.5 px-2 text-right">${chk.iyi.toFixed(2)}</td>
-      <td class="py-1.5 px-2 text-right">${chk.dem.toFixed(2)}</td>
-      <td class="py-1.5 px-2 text-right">${chk.yrp.toFixed(2)}</td>
+      ${top6DistCols.map((p) => `<td class="py-1.5 px-2 text-right">${(chk[p.id] || 0).toFixed(2)}</td>`).join('')}
     </tr>
     <tr class="bg-amber-50/50 text-[10.5px] font-semibold text-amber-950">
       <td class="py-1 px-2.5" colspan="${hasRegions ? 4 : 3}">${escapeHtml(distSim.provName)} İl Hedefi (Referans)</td>
-      <td class="py-1 px-2 text-right">${pt.akp.toFixed(2)}</td>
-      <td class="py-1 px-2 text-right">${pt.chp.toFixed(2)}</td>
-      <td class="py-1 px-2 text-right">${pt.mhp.toFixed(2)}</td>
-      <td class="py-1 px-2 text-right">${pt.iyi.toFixed(2)}</td>
-      <td class="py-1 px-2 text-right">${pt.dem.toFixed(2)}</td>
-      <td class="py-1 px-2 text-right">${pt.yrp.toFixed(2)}</td>
+      ${top6DistCols.map((p) => `<td class="py-1 px-2 text-right">${(pt[p.id] || 0).toFixed(2)}</td>`).join('')}
     </tr>
   `;
 

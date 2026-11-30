@@ -84,15 +84,34 @@ const PRESIDENTIAL_PRESETS = {
   },
 };
 
-function clonePresidentialPreset(presetKey) {
+function clonePresidentialPreset(presetKey, activeIdSet = null) {
   const src = PRESIDENTIAL_PRESETS[presetKey] || PRESIDENTIAL_PRESETS.preset2023;
-  const candidates = src.candidates.map((c) => ({ ...c }));
+  let candidates = src.candidates.map((c) => ({ ...c }));
+
+  if (activeIdSet) {
+    const validCands = candidates.filter((c) => !c.directPartyId || activeIdSet.has(c.directPartyId));
+    if (validCands.length >= 2) {
+      candidates = validCands;
+    } else {
+      candidates = candidates.map((c) =>
+        c.directPartyId && !activeIdSet.has(c.directPartyId) ? { ...c, directPartyId: null } : c
+      );
+    }
+  }
+
   const transfers = {};
+  const firstId = candidates[0]?.id || null;
   for (const p of PARTIES) {
     transfers[p.id] = {};
-    const row = src.transfers[p.id] || {};
+    const row = src.transfers[p.id] || src.transfers.diger || {};
+    let rowSum = 0;
     for (const c of candidates) {
-      transfers[p.id][c.id] = Number(row[c.id]) || 0;
+      const val = Number(row[c.id]) || 0;
+      transfers[p.id][c.id] = val;
+      rowSum += val;
+    }
+    if (rowSum <= 1e-9 && firstId) {
+      transfers[p.id][firstId] = 100;
     }
   }
   return {
@@ -106,12 +125,13 @@ function clonePresidentialPreset(presetKey) {
  * Her parti için aday dağıtım satırını %100'e normalize eder.
  * Satır toplamı 0 ise ilk adaya %100 verir (sıfır bölünmesini engeller).
  */
-function getNormalizedPartyTransfers(candidates, rawTransfers) {
+function getNormalizedPartyTransfers(candidates, rawTransfers, activePartiesInput = null) {
+  const activeParties = activePartiesInput || (typeof getActiveParties === 'function' ? getActiveParties() : PARTIES);
   const norm = {};
   const rowSums = {};
   const firstId = candidates[0]?.id || null;
 
-  for (const p of PARTIES) {
+  for (const p of activeParties) {
     const rawRow = rawTransfers?.[p.id] || {};
     let sum = 0;
     for (const c of candidates) {
@@ -144,10 +164,12 @@ function getNormalizedPartyTransfers(candidates, rawTransfers) {
  *    partinin en çok oy verdiği aday (İttifak Öncelikli Dolaylı Aday)
  * 3) Aksi halde tüm adaylar içinde partinin en çok oy verdiği aday (Dolaylı Aday)
  */
-function resolvePartyCandidateAssignments(candidates, normTransfers, alliances, weightedNational) {
+function resolvePartyCandidateAssignments(candidates, normTransfers, alliances, weightedNational, activePartiesInput = null) {
+  const activeParties = activePartiesInput || (typeof getActiveParties === 'function' ? getActiveParties() : PARTIES);
+  const activeSet = new Set(activeParties.map((p) => p.id));
   const directByParty = {};
   for (const c of candidates) {
-    if (c.directPartyId && PARTY_MAP[c.directPartyId] && !directByParty[c.directPartyId]) {
+    if (c.directPartyId && PARTY_MAP[c.directPartyId] && activeSet.has(c.directPartyId) && !directByParty[c.directPartyId]) {
       directByParty[c.directPartyId] = c;
     }
   }
@@ -155,7 +177,7 @@ function resolvePartyCandidateAssignments(candidates, normTransfers, alliances, 
   // Parti -> İttifak haritası
   const partyToAlliance = {};
   for (const all of alliances || []) {
-    const cleanMembers = (all.members || []).filter((m) => m !== 'diger' && PARTY_MAP[m]);
+    const cleanMembers = (all.members || []).filter((m) => m !== 'diger' && PARTY_MAP[m] && activeSet.has(m));
     if (cleanMembers.length === 0) continue;
     for (const m of cleanMembers) {
       if (!partyToAlliance[m]) {
@@ -167,7 +189,7 @@ function resolvePartyCandidateAssignments(candidates, normTransfers, alliances, 
   const partyAssignment = {};
   const candidateIndirectParties = Object.fromEntries(candidates.map((c) => [c.id, []]));
 
-  for (const p of PARTIES) {
+  for (const p of activeParties) {
     // 1) Direkt aday kontrolü
     if (directByParty[p.id]) {
       const dc = directByParty[p.id];
@@ -254,20 +276,23 @@ function computeRawPresidentialRegion(
   candidates,
   normTransfers,
   partyAssignment,
-  includeProof = false
+  includeProof = false,
+  activePartiesInput = null
 ) {
+  const activeParties = activePartiesInput || (typeof getActiveParties === 'function' ? getActiveParties() : PARTIES);
+  const activeSet = new Set(activeParties.map((p) => p.id));
   const candTotals = Object.fromEntries(candidates.map((c) => [c.id, 0]));
   const partyProofs = includeProof ? [] : null;
 
   // Bölgedeki her partinin katsayısı k_{r,p} = V_{r,p} / N_p
   const ratios = {};
-  for (const p of PARTIES) {
+  for (const p of activeParties) {
     const nat = nationalPartyVotes[p.id] || 0;
     const loc = regionPartyVotes[p.id] || 0;
     ratios[p.id] = nat > 1e-9 ? loc / nat : 1;
   }
 
-  for (const p of PARTIES) {
+  for (const p of activeParties) {
     const locVote = regionPartyVotes[p.id] || 0;
     const assign = partyAssignment[p.id];
     if (!assign) continue;
@@ -285,7 +310,7 @@ function computeRawPresidentialRegion(
         rawShares[c.id] = 0;
         continue;
       }
-      if (!c.directPartyId || !PARTY_MAP[c.directPartyId]) {
+      if (!c.directPartyId || !PARTY_MAP[c.directPartyId] || !activeSet.has(c.directPartyId)) {
         // Partisiz aday -> düz girilmiş oran
         rawShares[c.id] = w;
       } else {
@@ -354,6 +379,13 @@ function runPresidentialSimulation(sim) {
   }
 
   const t0 = performance.now();
+  const activeParties = typeof getActiveParties === 'function' ? getActiveParties() : PARTIES;
+  const activeSet = new Set(activeParties.map((p) => p.id));
+  for (const c of state.presCandidates) {
+    if (c.directPartyId && !activeSet.has(c.directPartyId)) {
+      c.directPartyId = null;
+    }
+  }
   const candidates = state.presCandidates;
   const candIds = candidates.map((c) => c.id);
   const candById = Object.fromEntries(candidates.map((c) => [c.id, c]));
@@ -362,19 +394,21 @@ function runPresidentialSimulation(sim) {
   // 1) Normalize edilmiş parti -> aday dağılımları ve Direkt/Dolaylı atamalar
   const { norm: normTransfers, rowSums: transferRowSums } = getNormalizedPartyTransfers(
     candidates,
-    state.presTransfers
+    state.presTransfers,
+    activeParties
   );
   const { partyAssignment, candidateIndirectParties, directByParty } = resolvePartyCandidateAssignments(
     candidates,
     normTransfers,
     state.alliances,
-    natParty
+    natParty,
+    activeParties
   );
 
-  // 2) Ülke geneli aday hedefleri (çıkan parti oylarının düz dağıtımı)
+  // 2) Ülke geneli aday hedefleri (çıkan aktif parti oylarının düz dağıtımı)
   const nationalTargets = Object.fromEntries(candIds.map((id) => [id, 0]));
   const nationalBreakdownByCand = Object.fromEntries(candIds.map((id) => [id, {}]));
-  for (const p of PARTIES) {
+  for (const p of activeParties) {
     const np = natParty[p.id] || 0;
     for (const c of candidates) {
       const contrib = np * ((normTransfers[p.id][c.id] || 0) / 100);
@@ -394,7 +428,8 @@ function runPresidentialSimulation(sim) {
       candidates,
       normTransfers,
       partyAssignment,
-      true
+      true,
+      activeParties
     );
     rawProvMatrix[prov.id] = candTotals;
     provProofs[prov.id] = partyProofs;
@@ -493,7 +528,8 @@ function runPresidentialSimulation(sim) {
             candidates,
             normTransfers,
             partyAssignment,
-            false
+            false,
+            activeParties
           );
           rawDistMatrix[dist.id] = candTotals;
         }

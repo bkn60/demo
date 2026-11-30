@@ -4,13 +4,15 @@
  * 5. İTTİFAK BİRİM OLUŞTURUCU, SPFA MIN-COST MAX-FLOW & MİLLİ BAKİYE MOTORU
  *************************************************************************/
 function buildElectionEntities(nationalPctObj, thresholdEnabled, alliances, allianceMode) {
+  const activeParties = typeof getActiveParties === 'function' ? getActiveParties() : PARTIES;
+  const activeSet = new Set(activeParties.map((p) => p.id));
   const memberToAlliance = {};
   const validAlliances = [];
 
   for (const all of alliances || []) {
     const cleanMembers = [];
     for (const pid of all.members || []) {
-      if (pid !== 'diger' && PARTY_MAP[pid] && !memberToAlliance[pid]) {
+      if (pid !== 'diger' && PARTY_MAP[pid] && activeSet.has(pid) && !memberToAlliance[pid]) {
         cleanMembers.push(pid);
         memberToAlliance[pid] = all.id;
       }
@@ -30,8 +32,8 @@ function buildElectionEntities(nationalPctObj, thresholdEnabled, alliances, alli
 
   const allianceById = Object.fromEntries(validAlliances.map((a) => [a.id, a]));
 
-  // Barajı geçen partiler: tek başına >= %7 VEYA üyesi olduğu ittifak >= %7
-  let eligibleIds = PARTIES.filter((p) => {
+  // Barajı geçen partiler: tek başına >= %7 VEYA üyesi olduğu ittifak >= %7 (yalnızca aktif partiler)
+  let eligibleIds = activeParties.filter((p) => {
     if (p.id === 'diger') return false;
     if (!thresholdEnabled) return true;
     const ownPct = Number(nationalPctObj[p.id]) || 0;
@@ -41,9 +43,9 @@ function buildElectionEntities(nationalPctObj, thresholdEnabled, alliances, alli
     return false;
   }).map((p) => p.id);
 
-  // Ekstrem senaryoda hiçbir parti barajı geçemezse tüm partileri (Diğer hariç) açık tut
+  // Ekstrem senaryoda hiçbir parti barajı geçemezse tüm aktif partileri (Diğer hariç) açık tut
   if (eligibleIds.length === 0) {
-    eligibleIds = PARTIES.filter((p) => p.id !== 'diger').map((p) => p.id);
+    eligibleIds = activeParties.filter((p) => p.id !== 'diger').map((p) => p.id);
   }
 
   const eligibleSet = new Set(eligibleIds);
@@ -1336,7 +1338,8 @@ function computeDHondtWithAlliances(votesObj, seatCount, eligibleIds, entities) 
  * - Diğer 77 il tek seçim çevresi olarak eklenir. Toplam 87 seçim çevresi, 600 MV.
  */
 function aggregateDistrictsToRegionVotes(districtsMap, districtIds, useBase = false, fallbackVotesObj = null, fallbackTotalVotes = 0) {
-  const sums = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
+  const activeIds = typeof getActivePartyIds === 'function' ? getActivePartyIds() : PARTIES.map((p) => p.id);
+  const sums = Object.fromEntries(activeIds.map((pid) => [pid, 0]));
   let totalVotes = 0;
   let foundCount = 0;
 
@@ -1345,13 +1348,15 @@ function aggregateDistrictsToRegionVotes(districtsMap, districtIds, useBase = fa
       const entry = districtsMap[did];
       if (!entry) continue;
       const dist = entry.district || entry;
-      const pctObj = useBase ? dist.base : entry.simVotes;
+      const pctObj = useBase
+        ? (entry.effBase || computeEffectiveRegionBase(dist.base, activeIds))
+        : entry.simVotes;
       if (!pctObj) continue;
       const v = Math.max(0, Number(dist.votes) || 0);
       totalVotes += v;
       foundCount += 1;
-      for (const p of PARTIES) {
-        sums[p.id] += ((pctObj[p.id] || 0) / 100) * v;
+      for (const pid of activeIds) {
+        sums[pid] += ((pctObj[pid] || 0) / 100) * v;
       }
     }
   }
@@ -1359,25 +1364,27 @@ function aggregateDistrictsToRegionVotes(districtsMap, districtIds, useBase = fa
   if (foundCount === 0 || totalVotes <= 1e-9) {
     return {
       votes: Math.max(1, Math.round(fallbackTotalVotes || 0)),
-      pctObj: fallbackVotesObj ? { ...fallbackVotesObj } : Object.fromEntries(PARTIES.map((p) => [p.id, 0])),
+      pctObj: fallbackVotesObj ? { ...fallbackVotesObj } : Object.fromEntries(activeIds.map((pid) => [pid, 0])),
     };
   }
 
   const pctObj = {};
-  for (const p of PARTIES) {
-    pctObj[p.id] = (sums[p.id] / totalVotes) * 100;
+  for (const pid of activeIds) {
+    pctObj[pid] = (sums[pid] / totalVotes) * 100;
   }
   return { votes: totalVotes, pctObj };
 }
 
 function buildElectoralConstituencies(provinceResults, districtDemos, useBase = false) {
   const allDistData = getProvinceDistrictsDataMap();
+  const activeIds = typeof getActivePartyIds === 'function' ? getActivePartyIds() : PARTIES.map((p) => p.id);
   const units = [];
 
   for (const prov of PROVINCES) {
     const regConfigs = typeof getProvinceElectoralRegions === 'function' ? getProvinceElectoralRegions(prov.id) : null;
     const provRes = provinceResults ? provinceResults[prov.id] : null;
-    const provPct = useBase ? prov.base : (provRes ? provRes.simVotes : prov.base);
+    const provEffBase = provRes?.effBase || computeEffectiveRegionBase(prov.base, activeIds);
+    const provPct = useBase ? provEffBase : (provRes ? provRes.simVotes : provEffBase);
 
     if (regConfigs && regConfigs.length > 1) {
       const dSim = districtDemos ? districtDemos[prov.id] : null;
@@ -1404,7 +1411,7 @@ function buildElectoralConstituencies(provinceResults, districtDemos, useBase = 
           baseLookup,
           reg.districtIds,
           true,
-          prov.base,
+          provEffBase,
           fallbackVotes
         );
 
@@ -1439,7 +1446,7 @@ function buildElectoralConstituencies(provinceResults, districtDemos, useBase = 
         votes: prov.votes,
         districtIds: null,
         simVotes: provPct,
-        baseVotes: prov.base,
+        baseVotes: provEffBase,
         isMultiRegionUnit: false,
       });
     }
@@ -1493,7 +1500,8 @@ function aggregateAllianceBreakdowns(regionBreakdowns) {
 }
 
 function computeBaselineSeats(thresholdEnabled, seatSystem = 'dhondt', alliances = [], allianceMode = 'allianceSeats') {
-  const baseNational = Object.fromEntries(PARTIES.map((p) => [p.id, p.base]));
+  const activeIds = typeof getActivePartyIds === 'function' ? getActivePartyIds() : PARTIES.map((p) => p.id);
+  const baseNational = computeEffectiveNationalBase(activeIds);
   const entityCtx = buildElectionEntities(baseNational, thresholdEnabled, alliances, allianceMode);
   const eligible = entityCtx.eligibleIds;
   const entities = entityCtx.entities;
@@ -1864,29 +1872,38 @@ function computeBlendedGroupSubMatrix(
   };
 }
 
-function buildVoteGroups(voteGroupsInput, sampledNational) {
+function buildVoteGroups(voteGroupsInput, sampledNational, activePartiesInput = null, effNatBaseInput = null) {
+  const activeParties = activePartiesInput || (typeof getActiveParties === 'function' ? getActiveParties() : PARTIES);
+  const activeSet = new Set(activeParties.map((p) => p.id));
+  const effNatBase = effNatBaseInput || computeEffectiveNationalBase(activeParties.map((p) => p.id));
+
   const memberToVoteGroup = {};
   const customGroups = [];
   const allGroups = [];
 
   for (const grp of voteGroupsInput || []) {
-    const cleanMembers = [];
+    const cleanActiveMembers = [];
+    const inactiveMembers = [];
     for (const pid of grp.members || []) {
-      if (PARTY_MAP[pid] && !memberToVoteGroup[pid]) {
-        cleanMembers.push(pid);
+      if (!PARTY_MAP[pid] || memberToVoteGroup[pid]) continue;
+      if (activeSet.has(pid)) {
+        cleanActiveMembers.push(pid);
         memberToVoteGroup[pid] = grp.id;
+      } else {
+        inactiveMembers.push(pid);
       }
     }
-    if (cleanMembers.length > 0) {
-      const base = cleanMembers.reduce((acc, pid) => acc + (PARTY_MAP[pid].base || 0), 0);
-      const target = cleanMembers.reduce((acc, pid) => acc + (sampledNational[pid] || 0), 0);
+    if (cleanActiveMembers.length > 0) {
+      const base = cleanActiveMembers.reduce((acc, pid) => acc + (effNatBase[pid] || 0), 0);
+      const target = cleanActiveMembers.reduce((acc, pid) => acc + (sampledNational[pid] || 0), 0);
       const gObj = {
         id: grp.id,
         name: grp.name,
         color: grp.color,
-        members: cleanMembers,
+        members: cleanActiveMembers,
+        inactiveMembers,
         isCustom: true,
-        isMulti: cleanMembers.length > 1,
+        isMulti: cleanActiveMembers.length > 1,
         base,
         target,
         diff: target - base,
@@ -1897,16 +1914,17 @@ function buildVoteGroups(voteGroupsInput, sampledNational) {
     }
   }
 
-  // Grupsuz partiler tek başına 1 üyeli grup olarak hareket eder
-  for (const p of PARTIES) {
+  // Grupsuz aktif partiler tek başına 1 üyeli grup olarak hareket eder
+  for (const p of activeParties) {
     if (!memberToVoteGroup[p.id]) {
-      const base = p.base || 0;
+      const base = effNatBase[p.id] || 0;
       const target = sampledNational[p.id] || 0;
       allGroups.push({
         id: `sg_${p.id}`,
         name: p.short,
         color: p.color,
         members: [p.id],
+        inactiveMembers: [],
         isCustom: false,
         isMulti: false,
         base,
@@ -1945,7 +1963,7 @@ function getProvinceDistrictsDataMap() {
   return null;
 }
 
-function computeDistrictSimulation(provId, provSimVotes, voteGroupCtx, districtUncertainty, simSeed, swingSharpRatio = 50) {
+function computeDistrictSimulation(provId, provSimVotes, voteGroupCtx, districtUncertainty, simSeed, swingSharpRatio = 50, activePartiesInput = null) {
   const allDistData = getProvinceDistrictsDataMap();
   if (!allDistData || !allDistData[provId]) {
     return null;
@@ -1955,9 +1973,14 @@ function computeDistrictSimulation(provId, provSimVotes, voteGroupCtx, districtU
   const districts = demoCfg.districts || [];
   if (districts.length === 0) return null;
 
+  const activeParties = activePartiesInput || (typeof getActiveParties === 'function' ? getActiveParties() : PARTIES);
+  const allPartyIds = activeParties.map((p) => p.id);
   const provObj = PROVINCE_MAP[provId];
-  const provBase = provObj.base;
-  const allPartyIds = PARTIES.map((p) => p.id);
+  const provBase = computeEffectiveRegionBase(provObj.base, allPartyIds);
+  const distEffBaseById = {};
+  for (const dist of districts) {
+    distEffBaseById[dist.id] = computeEffectiveRegionBase(dist.base, allPartyIds);
+  }
 
   let rawDistrictMatrix = {};
   let ipfIterations = 0;
@@ -1989,7 +2012,7 @@ function computeDistrictSimulation(provId, provSimVotes, voteGroupCtx, districtU
         allPartyIds,
         provBase,
         provSimVotes,
-        (dist) => dist.base,
+        (dist) => distEffBaseById[dist.id],
         swingSharpRatio,
         35,
         0.002
@@ -2001,8 +2024,9 @@ function computeDistrictSimulation(provId, provSimVotes, voteGroupCtx, districtU
       // 2) Belirsizlik hesaplaması mashup sonucunun üzerinden uygulanır
       if (districtUncertainty > 0) {
         for (const dist of districts) {
-          rawDistrictMatrix[dist.id] = sampleDirichletFromPct(
+          rawDistrictMatrix[dist.id] = sampleDirichletFromKeys(
             blended.mashupMatrix[dist.id],
+            allPartyIds,
             districtUncertainty,
             distRng
           );
@@ -2039,7 +2063,7 @@ function computeDistrictSimulation(provId, provSimVotes, voteGroupCtx, districtU
       for (const dist of districts) {
         const gBase = {};
         for (const g of allGroups) {
-          gBase[g.id] = g.members.reduce((acc, pid) => acc + (dist.base[pid] || 0), 0);
+          gBase[g.id] = g.members.reduce((acc, pid) => acc + (distEffBaseById[dist.id][pid] || 0), 0);
         }
         groupBaseByDist[dist.id] = gBase;
       }
@@ -2121,7 +2145,7 @@ function computeDistrictSimulation(provId, provSimVotes, voteGroupCtx, districtU
             gProvBaseVal,
             gProvTargetVal,
             rowTotalsByDist,
-            (dist, pid) => dist.base[pid] || 0,
+            (dist, pid) => distEffBaseById[dist.id][pid] || 0,
             (dist) => groupBaseByDist[dist.id][g.id] || 0,
             swingSharpRatio,
             35,
@@ -2178,28 +2202,28 @@ function computeDistrictSimulation(provId, provSimVotes, voteGroupCtx, districtU
 
   // İlçe bazlı kazananlar, değişimler ve ağırlıklı il doğrulaması
   const districtResults = {};
-  const districtWinnersCount = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
-  const weightedVoteSums = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
+  const districtWinnersCount = Object.fromEntries(activeParties.map((p) => [p.id, 0]));
+  const weightedVoteSums = Object.fromEntries(activeParties.map((p) => [p.id, 0]));
   const flippedDistricts = [];
   let totalVotes = 0;
 
   for (const dist of districts) {
     const simVotes = rawDistrictMatrix[dist.id];
     totalVotes += dist.votes;
-    for (const p of PARTIES) {
+    for (const p of activeParties) {
       weightedVoteSums[p.id] += ((simVotes[p.id] || 0) / 100) * dist.votes;
     }
 
-    const ranked = PARTIES.map((p) => ({
+    const ranked = activeParties.map((p) => ({
       id: p.id,
       val: simVotes[p.id] || 0,
-      base: dist.base[p.id] || 0,
-      diff: (simVotes[p.id] || 0) - (dist.base[p.id] || 0),
+      base: distEffBaseById[dist.id][p.id] || 0,
+      diff: (simVotes[p.id] || 0) - (distEffBaseById[dist.id][p.id] || 0),
     })).sort((a, b) => b.val - a.val);
 
-    const baseRanked = PARTIES.map((p) => ({
+    const baseRanked = activeParties.map((p) => ({
       id: p.id,
-      val: dist.base[p.id] || 0,
+      val: distEffBaseById[dist.id][p.id] || 0,
     })).sort((a, b) => b.val - a.val);
 
     const winnerId = ranked[0].id;
@@ -2228,6 +2252,7 @@ function computeDistrictSimulation(provId, provSimVotes, voteGroupCtx, districtU
 
     districtResults[dist.id] = {
       district: dist,
+      effBase: distEffBaseById[dist.id],
       simVotes,
       ranked,
       winnerId,
@@ -2239,7 +2264,7 @@ function computeDistrictSimulation(provId, provSimVotes, voteGroupCtx, districtU
   }
 
   const weightedProvinceCheck = {};
-  for (const p of PARTIES) {
+  for (const p of activeParties) {
     weightedProvinceCheck[p.id] = totalVotes > 0 ? (weightedVoteSums[p.id] / totalVotes) * 100 : 0;
   }
 
@@ -2269,50 +2294,58 @@ function computeDistrictSimulation(provId, provSimVotes, voteGroupCtx, districtU
 function runSimulation() {
   const t0 = performance.now();
 
-  // 1. Hedef oyları topla ve normalize et
-  const totalTarget = PARTIES.reduce((acc, p) => acc + Math.max(0, Number(state.targetVotes[p.id]) || 0), 0);
+  const activeParties = typeof getActiveParties === 'function' ? getActiveParties() : PARTIES;
+  const allPartyIds = activeParties.map((p) => p.id);
+
+  // Her ilin aktif partilere göre etkin baz oylarını ve seçmen ağırlıklı ulusal etkin bazını hesapla
+  const provEffBaseById = {};
+  for (const prov of PROVINCES) {
+    provEffBaseById[prov.id] = computeEffectiveRegionBase(prov.base, allPartyIds);
+  }
+  const nationalBaseByParty = computeEffectiveNationalBase(allPartyIds);
+
+  // 1. Yalnızca aktif partilerin hedef oylarını topla ve normalize et
+  const totalTarget = activeParties.reduce((acc, p) => acc + Math.max(0, Number(state.targetVotes[p.id]) || 0), 0);
   const normTarget = {};
-  for (const p of PARTIES) {
+  for (const p of activeParties) {
     const raw = Math.max(0, Number(state.targetVotes[p.id]) || 0);
-    normTarget[p.id] = totalTarget > 0 ? (raw / totalTarget) * 100 : p.base;
+    normTarget[p.id] = totalTarget > 0 ? (raw / totalTarget) * 100 : (nationalBaseByParty[p.id] || 0);
   }
 
   const swingSharpPct = Math.max(0, Math.min(100, Math.round(Number(state.swingSharpRatio) ?? 50)));
   const swingSoftPct = 100 - swingSharpPct;
 
-  // 2. Stokastik Dirichlet Ulusal Örnekleme
+  // 2. Stokastik Dirichlet Ulusal Örnekleme (yalnızca aktif partiler üzerinden)
   const isStochastic = state.uncertaintyNational > 0 || state.uncertaintyProvince > 0 || state.uncertaintyDistrict > 0;
   const rng = createMulberry32(state.simSeed);
   const sampledNational =
     state.uncertaintyNational > 0
-      ? sampleDirichletFromPct(normTarget, state.uncertaintyNational, rng, true)
+      ? sampleDirichletFromKeys(normTarget, allPartyIds, state.uncertaintyNational, rng, true)
       : { ...normTarget };
 
   // Parti bazında ulusal artış/azalış meta bilgileri
   const partyMeta = {};
-  const nationalBaseByParty = {};
   let totalNationalDrop = 0;
   let totalNationalGain = 0;
-  for (const p of PARTIES) {
-    nationalBaseByParty[p.id] = p.base;
-    const diff = sampledNational[p.id] - p.base;
-    const ratio = p.base > 1e-9 ? sampledNational[p.id] / p.base : 1;
+  for (const p of activeParties) {
+    const bVal = nationalBaseByParty[p.id] || 0;
+    const diff = sampledNational[p.id] - bVal;
+    const ratio = bVal > 1e-9 ? sampledNational[p.id] / bVal : 1;
     if (diff < -1e-9) totalNationalDrop += -diff;
     if (diff > 1e-9) totalNationalGain += diff;
-    partyMeta[p.id] = { base: p.base, target: sampledNational[p.id], diff, ratio, gainShare: 0 };
+    partyMeta[p.id] = { base: bVal, target: sampledNational[p.id], diff, ratio, gainShare: 0 };
   }
   const natGainDenom = totalNationalGain > 1e-9 ? totalNationalGain : totalNationalDrop;
   if (natGainDenom > 1e-9) {
-    for (const p of PARTIES) {
+    for (const p of activeParties) {
       if (partyMeta[p.id].diff > 1e-9) {
         partyMeta[p.id].gainShare = partyMeta[p.id].diff / natGainDenom;
       }
     }
   }
 
-  // 3. Oy Dağıtım Gruplarını Oluştur (Grupsuz partiler tekil grup gibi işlenir)
-  const voteGroupCtx = buildVoteGroups(state.voteGroups, sampledNational);
-  const allPartyIds = PARTIES.map((p) => p.id);
+  // 3. Oy Dağıtım Gruplarını Oluştur (Pasif partiler Diğer'in bağlı olduğu grupta kalır)
+  const voteGroupCtx = buildVoteGroups(state.voteGroups, sampledNational, activeParties, nationalBaseByParty);
 
   let rawProvinceMatrix = {};
   let provSoftMatrix = null;
@@ -2335,7 +2368,7 @@ function runSimulation() {
       allPartyIds,
       nationalBaseByParty,
       sampledNational,
-      (prov) => prov.base,
+      (prov) => provEffBaseById[prov.id],
       swingSharpPct,
       45,
       0.002
@@ -2353,14 +2386,15 @@ function runSimulation() {
     // 2) İl Bazlı Dirichlet Belirsizlik mashup sonucunun üzerinden uygulanır
     if (state.uncertaintyProvince > 0) {
       for (const prov of PROVINCES) {
-        rawProvinceMatrix[prov.id] = sampleDirichletFromPct(
+        rawProvinceMatrix[prov.id] = sampleDirichletFromKeys(
           provMashupMatrix[prov.id],
+          allPartyIds,
           state.uncertaintyProvince,
           rng
         );
       }
       if (state.ipfEnabled) {
-        const ipfOut = applyIPF(rawProvinceMatrix, sampledNational, 45, 0.002);
+        const ipfOut = applyIPFMatrix(rawProvinceMatrix, allPartyIds, sampledNational, null, 45, 0.002);
         rawProvinceMatrix = ipfOut.result;
         ipfApplied = true;
         ipfStage1Iterations = Math.max(ipfStage1Iterations, ipfOut.iterations);
@@ -2382,7 +2416,7 @@ function runSimulation() {
     for (const prov of PROVINCES) {
       const gBase = {};
       for (const g of allGroups) {
-        gBase[g.id] = g.members.reduce((acc, pid) => acc + (prov.base[pid] || 0), 0);
+        gBase[g.id] = g.members.reduce((acc, pid) => acc + (provEffBaseById[prov.id][pid] || 0), 0);
       }
       groupBaseByProv[prov.id] = gBase;
       groupInternalDropByProv[prov.id] = {};
@@ -2453,7 +2487,7 @@ function runSimulation() {
         const inBaseNat = {};
         const inTargetNat = {};
         for (const pid of g.members) {
-          inBaseNat[pid] = g.base > 1e-9 ? (PARTY_MAP[pid].base / g.base) * 100 : (100 / g.members.length);
+          inBaseNat[pid] = g.base > 1e-9 ? ((nationalBaseByParty[pid] || 0) / g.base) * 100 : (100 / g.members.length);
           inTargetNat[pid] = g.target > 1e-9 ? ((sampledNational[pid] || 0) / g.target) * 100 : 0;
         }
         for (const prov of PROVINCES) {
@@ -2469,7 +2503,7 @@ function runSimulation() {
           g.base,
           g.target,
           rowTotalsByProv,
-          (prov, pid) => prov.base[pid] || 0,
+          (prov, pid) => provEffBaseById[prov.id][pid] || 0,
           (prov) => groupBaseByProv[prov.id][g.id] || 0,
           swingSharpPct,
           45,
@@ -2538,20 +2572,20 @@ function runSimulation() {
 
   for (const prov of PROVINCES) {
     const simVotes = rawProvinceMatrix[prov.id];
-    for (const p of PARTIES) {
-      weightedVoteSums[p.id] += (simVotes[p.id] / 100) * prov.votes;
+    for (const p of activeParties) {
+      weightedVoteSums[p.id] += ((simVotes[p.id] || 0) / 100) * prov.votes;
     }
 
-    const ranked = PARTIES.map((p) => ({
+    const ranked = activeParties.map((p) => ({
       id: p.id,
       val: simVotes[p.id] || 0,
-      base: prov.base[p.id] || 0,
-      diff: (simVotes[p.id] || 0) - (prov.base[p.id] || 0),
+      base: provEffBaseById[prov.id][p.id] || 0,
+      diff: (simVotes[p.id] || 0) - (provEffBaseById[prov.id][p.id] || 0),
     })).sort((a, b) => b.val - a.val);
 
-    const baseRanked = PARTIES.map((p) => ({
+    const baseRanked = activeParties.map((p) => ({
       id: p.id,
-      val: prov.base[p.id] || 0,
+      val: provEffBaseById[prov.id][p.id] || 0,
     })).sort((a, b) => b.val - a.val);
 
     const winnerId = ranked[0].id;
@@ -2572,7 +2606,7 @@ function runSimulation() {
         const memberBase = {};
         const memberSim = {};
         for (const pid of g.members) {
-          memberBase[pid] = prov.base[pid] || 0;
+          memberBase[pid] = provEffBaseById[prov.id][pid] || 0;
           memberSim[pid] = simVotes[pid] || 0;
         }
         voteGroupBreakdown.push({
@@ -2592,6 +2626,7 @@ function runSimulation() {
 
     provinceResults[prov.id] = {
       province: prov,
+      effBase: provEffBaseById[prov.id],
       simVotes,
       softVotes: provSoftMatrix ? provSoftMatrix[prov.id] : null,
       sharpVotes: provSharpMatrix ? provSharpMatrix[prov.id] : null,
@@ -2623,7 +2658,7 @@ function runSimulation() {
 
   const weightedNational = {};
   const totalWeightedSum = Object.values(weightedVoteSums).reduce((a, b) => a + b, 0);
-  for (const p of PARTIES) {
+  for (const p of activeParties) {
     weightedNational[p.id] = totalWeightedSum > 0 ? (weightedVoteSums[p.id] / totalWeightedSum) * 100 : 0;
   }
 
@@ -2649,7 +2684,8 @@ function runSimulation() {
           voteGroupCtx,
           state.uncertaintyDistrict,
           state.simSeed,
-          swingSharpPct
+          swingSharpPct,
+          activeParties
         );
         if (dSim) {
           districtDemos[pidNum] = dSim;
@@ -2816,14 +2852,14 @@ function runSimulation() {
 
       for (const unit of pUnits) {
         const uOut = unitOutputs[unit.id];
-        const regRanked = PARTIES.map((p) => ({
+        const regRanked = activeParties.map((p) => ({
           id: p.id,
           val: unit.simVotes[p.id] || 0,
           base: unit.baseVotes[p.id] || 0,
           diff: (unit.simVotes[p.id] || 0) - (unit.baseVotes[p.id] || 0),
         })).sort((a, b) => b.val - a.val);
 
-        const regBaseRanked = PARTIES.map((p) => ({
+        const regBaseRanked = activeParties.map((p) => ({
           id: p.id,
           val: unit.baseVotes[p.id] || 0,
         })).sort((a, b) => b.val - a.val);
@@ -2927,6 +2963,8 @@ function runSimulation() {
   return {
     districtDemos,
     districtSummary,
+    activePartyIds: allPartyIds,
+    effectiveNationalBase: nationalBaseByParty,
     constituenciesCount: constituencies.length,
     regionsById,
     swingSoftPct,

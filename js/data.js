@@ -4,19 +4,56 @@
  * 1. PARTİ TANIMLARI, ŞABLONLAR VE SABİTLER
  *************************************************************************/
 const PARTIES = [
-  { id: 'akp', name: 'Adalet ve Kalkınma Partisi', short: 'AKP', color: '#F59E0B', base: 35.62 },
-  { id: 'chp', name: 'YEP', short: 'YEP', color: '#E11D48', base: 25.35 },
-  { id: 'mhp', name: 'Milliyetçi Hareket Partisi', short: 'MHP', color: '#B91C1C', base: 10.07 },
-  { id: 'iyi', name: 'İYİ Parti', short: 'İYİ', color: '#0284C7', base: 9.69 },
-  { id: 'dem', name: 'DEM Parti (Yeşil Sol)', short: 'DEM', color: '#7E22CE', base: 8.82 },
-  { id: 'yrp', name: 'Yeniden Refah Partisi', short: 'YRP', color: '#059669', base: 2.80 },
-  { id: 'zp',  name: 'Zafer Partisi', short: 'ZP', color: '#334155', base: 2.23 },
-  { id: 'tip', name: 'Türkiye İşçi Partisi', short: 'TİP', color: '#DC2626', base: 1.76 },
-  { id: 'bbp', name: 'Büyük Birlik Partisi', short: 'BBP', color: '#991B1B', base: 0.97 },
-  { id: 'diger', name: 'Diğer / Bağımsızlar', short: 'Diğer', color: '#94A3B8', base: 2.69 },
+  // Varsayılan aktif (2023 bazlı) partiler
+  { id: 'akp', name: 'Adalet ve Kalkınma Partisi', short: 'AKP', color: '#F59E0B', base: 35.62, defaultActive: true, isPlaceholder: false },
+  { id: 'chp', name: 'YEP', short: 'YEP', color: '#E11D48', base: 25.35, defaultActive: true, isPlaceholder: false },
+  { id: 'mhp', name: 'Milliyetçi Hareket Partisi', short: 'MHP', color: '#B91C1C', base: 10.07, defaultActive: true, isPlaceholder: false },
+  { id: 'iyi', name: 'İYİ Parti', short: 'İYİ', color: '#0284C7', base: 9.69, defaultActive: true, isPlaceholder: false },
+  { id: 'dem', name: 'DEM Parti (Yeşil Sol)', short: 'DEM', color: '#7E22CE', base: 8.82, defaultActive: true, isPlaceholder: false },
+  { id: 'yrp', name: 'Yeniden Refah Partisi', short: 'YRP', color: '#059669', base: 2.80, defaultActive: true, isPlaceholder: false },
+  { id: 'zp',  name: 'Zafer Partisi', short: 'ZP', color: '#334155', base: 2.23, defaultActive: true, isPlaceholder: false },
+  { id: 'tip', name: 'Türkiye İşçi Partisi', short: 'TİP', color: '#DC2626', base: 1.76, defaultActive: true, isPlaceholder: false },
+  { id: 'bbp', name: 'Büyük Birlik Partisi', short: 'BBP', color: '#991B1B', base: 0.97, defaultActive: true, isPlaceholder: false },
+
+  // Eklenebilir yeni partiler (her il ve ilçede 0,1 yer tutucu baz; başlangıçta pasif / Diğer içinde)
+  { id: 'chp_yeni', name: 'Cumhuriyet Halk Partisi', short: 'CHP', color: '#C8102E', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'hudap', name: 'HÜDA PAR', short: 'HÜDAP', color: '#15803D', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'dsp', name: 'Demokratik Sol Parti', short: 'DSP', color: '#0369A1', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'emep', name: 'Emek Partisi', short: 'EMEP', color: '#9F1239', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'sp', name: 'Saadet Partisi', short: 'SP', color: '#16A34A', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'it', name: 'İT', short: 'İT', color: '#4F46E5', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'btp', name: 'Bağımsız Türkiye Partisi', short: 'BTP', color: '#0EA5E9', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'sol', name: 'SOL Parti', short: 'SOL', color: '#EF4444', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'hkp', name: 'Halkın Kurtuluş Partisi', short: 'HKP', color: '#7F1D1D', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'tkp', name: 'Türkiye Komünist Partisi', short: 'TKP', color: '#BE123C', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'genc', name: 'Genç Parti', short: 'GENÇ', color: '#EA580C', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'mp', name: 'Memleket Partisi', short: 'MP', color: '#2563EB', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'ap', name: 'Adalet Partisi', short: 'AP', color: '#1D4ED8', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'deva', name: 'DEVA Partisi', short: 'DEVA', color: '#0891B2', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'gp', name: 'Gelecek Partisi', short: 'GP', color: '#10B981', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'dp', name: 'Demokrat Parti', short: 'DP', color: '#D97706', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'ldp', name: 'Liberal Demokrat Parti', short: 'LDP', color: '#06B6D4', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'hakpar', name: 'Hak ve Özgürlükler Partisi', short: 'HAKPAR', color: '#65A30D', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'anap', name: 'Anavatan Partisi', short: 'ANAP', color: '#CA8A04', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'dyp', name: 'Doğru Yol Partisi', short: 'DYP', color: '#92400E', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'ab', name: 'Adalet Birlik Partisi', short: 'AB', color: '#0D9488', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'millet', name: 'Millet Partisi', short: 'MİLLET', color: '#1E3A8A', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'my', name: 'Milli Yol Partisi', short: 'MY', color: '#B45309', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'vp', name: 'Vatan Partisi', short: 'VP', color: '#881337', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'tdp', name: 'Türkiye Değişim Partisi', short: 'TDP', color: '#3B82F6', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'b', name: 'B', short: 'B', color: '#6D28D9', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'a', name: 'A', short: 'A', color: '#4338CA', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'hdp', name: 'Halkların Demokratik Partisi', short: 'HDP', color: '#9333EA', base: 0.10, defaultActive: false, isPlaceholder: true },
+  { id: 'kedi', name: 'KEDİ', short: 'KEDİ', color: '#F97316', base: 0.10, defaultActive: false, isPlaceholder: true },
+
+  // Diğer / Bağımsızlar (her zaman aktif; pasif partiler bu havuzda sayılır)
+  { id: 'diger', name: 'Diğer / Bağımsızlar', short: 'Diğer', color: '#94A3B8', base: 2.69, defaultActive: true, isPlaceholder: false, isDiger: true },
 ];
 
 const PARTY_MAP = Object.fromEntries(PARTIES.map((p) => [p.id, p]));
+const CORE_PARTIES = PARTIES.filter((p) => !p.isPlaceholder && p.id !== 'diger');
+const PLACEHOLDER_PARTIES = PARTIES.filter((p) => p.isPlaceholder);
+const DEFAULT_ACTIVE_PARTY_IDS = PARTIES.filter((p) => p.defaultActive).map((p) => p.id);
 
 const SEAT_DOT_RADII = { sm: 2.8, md: 3.55, lg: 4.4 };
 
@@ -160,6 +197,9 @@ const PROVINCES = RAW_PROVINCES.map((row) => {
     bbp: Number((bbp * scale).toFixed(2)),
     diger: Number((diger * scale).toFixed(2)),
   };
+  for (const pp of PLACEHOLDER_PARTIES) {
+    base[pp.id] = 0.1;
+  }
   return {
     id,
     plate: String(id).padStart(2, '0'),
@@ -179,20 +219,24 @@ const PROVINCE_MAP = Object.fromEntries(PROVINCES.map((p) => [p.id, p]));
 (function syncNationalBases() {
   const totalVotes = PROVINCES.reduce((acc, pr) => acc + pr.votes, 0);
   for (const p of PARTIES) {
-    const sumV = PROVINCES.reduce((acc, pr) => acc + (pr.base[p.id] / 100) * pr.votes, 0);
+    if (p.isPlaceholder) {
+      p.base = 0.1;
+      continue;
+    }
+    const sumV = PROVINCES.reduce((acc, pr) => acc + ((pr.base[p.id] || 0) / 100) * pr.votes, 0);
     p.base = Number(((sumV / totalVotes) * 100).toFixed(2));
   }
-  // Toplamı tam 100.00 yap
-  const sumAll = PARTIES.reduce((a, p) => a + p.base, 0);
-  PARTY_MAP.diger.base = Number((PARTY_MAP.diger.base + (100 - sumAll)).toFixed(2));
+  // Varsayılan aktif (çekirdek + Diğer) toplamını tam 100.00 yap
+  const sumCoreAndDiger = PARTIES.filter((p) => !p.isPlaceholder).reduce((a, p) => a + p.base, 0);
+  PARTY_MAP.diger.base = Number((PARTY_MAP.diger.base + (100 - sumCoreAndDiger)).toFixed(2));
 })();
 
-// Hazır senaryo oy hedefleri
+// Hazır senaryo oy hedefleri (pasif yer tutucu partiler 0 başlar, aktif edildikçe 0.1 ile girer)
 const PRESETS = {
-  base2023: Object.fromEntries(PARTIES.map((p) => [p.id, p.base])),
-  chpLead: { akp: 30.0, chp: 34.0, mhp: 8.5, iyi: 5.5, dem: 9.0, yrp: 5.0, zp: 3.5, tip: 1.5, bbp: 0.8, diger: 2.2 },
-  neckAndNeck: { akp: 31.5, chp: 31.5, mhp: 9.0, iyi: 6.5, dem: 8.8, yrp: 4.5, zp: 3.2, tip: 1.8, bbp: 0.9, diger: 2.3 },
-  akpStrong: { akp: 39.0, chp: 24.5, mhp: 10.5, iyi: 6.5, dem: 8.5, yrp: 3.5, zp: 2.5, tip: 1.5, bbp: 1.0, diger: 2.5 },
+  base2023: Object.fromEntries(PARTIES.map((p) => [p.id, p.defaultActive ? p.base : 0])),
+  chpLead: { ...Object.fromEntries(PARTIES.map((p) => [p.id, 0])), akp: 30.0, chp: 34.0, mhp: 8.5, iyi: 5.5, dem: 9.0, yrp: 5.0, zp: 3.5, tip: 1.5, bbp: 0.8, diger: 2.2 },
+  neckAndNeck: { ...Object.fromEntries(PARTIES.map((p) => [p.id, 0])), akp: 31.5, chp: 31.5, mhp: 9.0, iyi: 6.5, dem: 8.8, yrp: 4.5, zp: 3.2, tip: 1.8, bbp: 0.9, diger: 2.3 },
+  akpStrong: { ...Object.fromEntries(PARTIES.map((p) => [p.id, 0])), akp: 39.0, chp: 24.5, mhp: 10.5, iyi: 6.5, dem: 8.5, yrp: 3.5, zp: 2.5, tip: 1.5, bbp: 1.0, diger: 2.5 },
 };
 
 

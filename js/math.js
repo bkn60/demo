@@ -128,7 +128,8 @@ function sampleDirichletFromKeys(pctObj, keys, uncertaintyLevel, rng, includeZer
 
 // Dirichlet dağılımı (PARTIES için 0–100 belirsizlik kısayolu)
 function sampleDirichletFromPct(pctObj, uncertaintyLevel, rng, includeZeroAtMax = false) {
-  return sampleDirichletFromKeys(pctObj, PARTIES.map((p) => p.id), uncertaintyLevel, rng, includeZeroAtMax);
+  const keys = typeof getActivePartyIds === 'function' ? getActivePartyIds() : PARTIES.map((p) => p.id);
+  return sampleDirichletFromKeys(pctObj, keys, uncertaintyLevel, rng, includeZeroAtMax);
 }
 
 /**
@@ -245,5 +246,6 @@ function applyIPFMatrix(provinceMatrix, keys, targetNationalPct, rowTotalsByProv
  * Standart IPF (PARTIES için geriye dönük uyumlu kısayol)
  */
 function applyIPF(provinceMatrix, targetNationalPct, maxIter = 45, tol = 1e-3) {
-  return applyIPFMatrix(provinceMatrix, PARTIES.map((p) => p.id), targetNationalPct, null, maxIter, tol);
+  const keys = typeof getActivePartyIds === 'function' ? getActivePartyIds() : PARTIES.map((p) => p.id);
+  return applyIPFMatrix(provinceMatrix, keys, targetNationalPct, null, maxIter, tol);
 }

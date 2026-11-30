@@ -169,12 +169,14 @@ function computeDistrictMapPartyStats(distSim, partyId) {
  * 7C. İTTİFAK BAZLI HARİTA (BLOK KAZANANI & TEK İTTİFAK CHOROPLETH)
  *************************************************************************/
 function getActiveAllianceBlocks() {
+  const activeParties = typeof getActiveParties === 'function' ? getActiveParties() : PARTIES;
+  const activeSet = new Set(activeParties.map((p) => p.id));
   const blocks = [];
   const covered = new Set();
   const activeAlliances = [];
 
   for (const all of state.alliances || []) {
-    const members = (all.members || []).filter((pid) => pid !== 'diger' && PARTY_MAP[pid] && !covered.has(pid));
+    const members = (all.members || []).filter((pid) => pid !== 'diger' && PARTY_MAP[pid] && activeSet.has(pid) && !covered.has(pid));
     if (members.length === 0) continue;
     for (const pid of members) covered.add(pid);
     const blk = {
@@ -189,7 +191,7 @@ function getActiveAllianceBlocks() {
     activeAlliances.push(blk);
   }
 
-  for (const p of PARTIES) {
+  for (const p of activeParties) {
     if (covered.has(p.id)) continue;
     blocks.push({
       id: `solo_${p.id}`,
@@ -267,7 +269,7 @@ function computeMainMapAllianceStats(sim, isDistrictLevel, focusId = 'all') {
         const res = dSim.districtResults[dist.id];
         if (!res) continue;
         totalCount += 1;
-        const ev = evaluateRegionAllianceBlocks(res.simVotes, dist.base, null, ctx.blocks);
+        const ev = evaluateRegionAllianceBlocks(res.simVotes, res.effBase || dist.base, null, ctx.blocks);
         if (ev.winner) winnersCount[ev.winner.id] = (winnersCount[ev.winner.id] || 0) + 1;
         if (ev.flipped) flippedCount += 1;
         if (focusBlock) {
@@ -289,7 +291,7 @@ function computeMainMapAllianceStats(sim, isDistrictLevel, focusId = 'all') {
       const res = sim.provinceResults[prov.id];
       if (!res) continue;
       totalCount += 1;
-      const ev = evaluateRegionAllianceBlocks(res.simVotes, prov.base, res.seats, ctx.blocks);
+      const ev = evaluateRegionAllianceBlocks(res.simVotes, res.effBase || prov.base, res.seats, ctx.blocks);
       if (ev.winner) winnersCount[ev.winner.id] = (winnersCount[ev.winner.id] || 0) + 1;
       if (ev.flipped) flippedCount += 1;
       if (focusBlock) {
@@ -963,7 +965,8 @@ function updateMapVisuals() {
 
   const isPartyMode = state.mapMode === 'party';
   const isAllianceMode = state.mapMode === 'alliance';
-  const activePartyId = PARTY_MAP[state.mapPartyId] ? state.mapPartyId : PARTIES[0].id;
+  const activeList = typeof getActiveParties === 'function' ? getActiveParties() : PARTIES;
+  const activePartyId = PARTY_MAP[state.mapPartyId] && isPartyActive(state.mapPartyId) ? state.mapPartyId : activeList[0].id;
   const partyStats = isPartyMode ? computeMainMapPartyStats(sim, activePartyId, isDistrictLevel) : null;
   const partyScale = isPartyMode
     ? buildPartyColorScale(partyStats.party.color, partyStats.minVal, partyStats.maxVal)
@@ -1006,7 +1009,7 @@ function updateMapVisuals() {
             const val = allianceStats.focusBlock.members.reduce((acc, m) => acc + (res.simVotes[m] || 0), 0);
             return allianceScale.colorFor(val);
           }
-          const ev = evaluateRegionAllianceBlocks(res.simVotes, res.district.base, null, allianceStats.ctx.blocks);
+          const ev = evaluateRegionAllianceBlocks(res.simVotes, res.effBase || res.district.base, null, allianceStats.ctx.blocks);
           return ev.winner ? ev.winner.block.color : '#94a3b8';
         }
         if (state.mapMode === 'flipped' && !res.flipped) {
@@ -1026,7 +1029,7 @@ function updateMapVisuals() {
         }
         if (isAllianceMode && allianceStats) {
           if (allianceStats.focusBlock) return 0.96;
-          const ev = evaluateRegionAllianceBlocks(res.simVotes, res.district.base, null, allianceStats.ctx.blocks);
+          const ev = evaluateRegionAllianceBlocks(res.simVotes, res.effBase || res.district.base, null, allianceStats.ctx.blocks);
           const topPct = ev.winner?.val || 30;
           return Math.min(0.95, Math.max(0.56, 0.44 + topPct / 100));
         }
@@ -1096,7 +1099,7 @@ function updateMapVisuals() {
             const val = allianceStats.focusBlock.members.reduce((acc, m) => acc + (res.simVotes[m] || 0), 0);
             return allianceScale.colorFor(val);
           }
-          const ev = evaluateRegionAllianceBlocks(res.simVotes, res.province.base, res.seats, allianceStats.ctx.blocks);
+          const ev = evaluateRegionAllianceBlocks(res.simVotes, res.effBase || res.province.base, res.seats, allianceStats.ctx.blocks);
           return ev.winner ? ev.winner.block.color : '#94a3b8';
         }
         if (state.mapMode === 'flipped' && !res.flipped) {
@@ -1116,7 +1119,7 @@ function updateMapVisuals() {
         }
         if (isAllianceMode && allianceStats) {
           if (allianceStats.focusBlock) return 0.96;
-          const ev = evaluateRegionAllianceBlocks(res.simVotes, res.province.base, res.seats, allianceStats.ctx.blocks);
+          const ev = evaluateRegionAllianceBlocks(res.simVotes, res.effBase || res.province.base, res.seats, allianceStats.ctx.blocks);
           const topPct = ev.winner?.val || 30;
           return Math.min(0.95, Math.max(0.55, 0.45 + topPct / 100));
         }
@@ -1164,7 +1167,7 @@ function updateMapVisuals() {
               const val = allianceStats.focusBlock.members.reduce((acc, m) => acc + (dRes.simVotes[m] || 0), 0);
               return allianceScale.colorFor(val);
             }
-            const ev = evaluateRegionAllianceBlocks(dRes.simVotes, dRes.district.base, null, allianceStats.ctx.blocks);
+            const ev = evaluateRegionAllianceBlocks(dRes.simVotes, dRes.effBase || dRes.district.base, null, allianceStats.ctx.blocks);
             return ev.winner ? ev.winner.block.color : '#94a3b8';
           }
           if (state.mapMode === 'flipped' && !dRes.flipped) {
@@ -1179,7 +1182,7 @@ function updateMapVisuals() {
           if (isPartyMode) return 0.96;
           if (isAllianceMode && allianceStats) {
             if (allianceStats.focusBlock) return 0.96;
-            const ev = evaluateRegionAllianceBlocks(dRes.simVotes, dRes.district.base, null, allianceStats.ctx.blocks);
+            const ev = evaluateRegionAllianceBlocks(dRes.simVotes, dRes.effBase || dRes.district.base, null, allianceStats.ctx.blocks);
             const topPct = ev.winner?.val || 30;
             return Math.min(0.96, Math.max(0.58, 0.45 + topPct / 100));
           }
@@ -1234,8 +1237,8 @@ function updateMapVisuals() {
           }
         } else {
           const sortedParties = isPartyMode
-            ? PARTIES.filter((p) => p.id === activePartyId)
-            : PARTIES.slice().sort((a, b) => (res.seats[b.id] || 0) - (res.seats[a.id] || 0));
+            ? activeList.filter((p) => p.id === activePartyId)
+            : activeList.slice().sort((a, b) => (res.seats[b.id] || 0) - (res.seats[a.id] || 0));
           for (const p of sortedParties) {
             const s1 = res.stage1Seats ? (res.stage1Seats[p.id] || 0) : (res.seats[p.id] || 0);
             const s3 = res.stage3Seats ? (res.stage3Seats[p.id] || 0) : 0;
@@ -1449,7 +1452,7 @@ function showMapTooltip(event, provId) {
          </div>`
       : '';
 
-  const seatChipsHtml = PARTIES
+  const seatChipsHtml = (typeof getActiveParties === 'function' ? getActiveParties() : PARTIES)
     .filter((p) => (res.seats[p.id] || 0) > 0)
     .sort((a, b) => (res.seats[b.id] || 0) - (res.seats[a.id] || 0))
     .map((p) => {
@@ -1498,7 +1501,7 @@ function showMapTooltip(event, provId) {
     `;
   } else if (state.mapMode === 'alliance') {
     const aCtx = getActiveAllianceBlocks();
-    const ev = evaluateRegionAllianceBlocks(res.simVotes, prov.base, res.seats, aCtx.blocks);
+    const ev = evaluateRegionAllianceBlocks(res.simVotes, res.effBase || prov.base, res.seats, aCtx.blocks);
     const focusBlk =
       state.mapAllianceFocusId && state.mapAllianceFocusId !== 'all'
         ? aCtx.blockById[state.mapAllianceFocusId] || null
@@ -1744,7 +1747,7 @@ function showDistrictTooltip(event, provId, distId, isNational = false) {
     `;
   } else if (activeMode === 'alliance') {
     const aCtx = getActiveAllianceBlocks();
-    const ev = evaluateRegionAllianceBlocks(res.simVotes, dist.base, null, aCtx.blocks);
+    const ev = evaluateRegionAllianceBlocks(res.simVotes, res.effBase || dist.base, null, aCtx.blocks);
     const activeFocusId = state.mapAllianceFocusId;
     const focusBlk = activeFocusId && activeFocusId !== 'all' ? aCtx.blockById[activeFocusId] || null : null;
 
